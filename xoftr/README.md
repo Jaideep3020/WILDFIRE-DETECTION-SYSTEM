@@ -42,6 +42,10 @@ Saved in `MyDrive/HotSightRuns/`: `registration_summary.csv`, `ablation_summary.
 `FINAL_RESULTS.md`, `matching_pairs/`, `xoftr_finetune_<split>/`, and one folder per run (`history.csv`,
 `best.pt`, `last.pt`, `evaluation/test/metrics.json`, `per_image.csv`, predictions for final runs).
 
+`preprocessed/<signature>/<image>/` holds the aligned inputs for every image and registration variant
+(set `exports.save_preprocessed` to false to skip). Masks and overlays are saved for the final and baseline
+runs; add `--save-all-predictions` to save them for every experiment (roughly 1 GB per experiment).
+
 Not included: GAN-based pre-processing, pseudo-label training, multiple seeds per experiment.
 
 ---

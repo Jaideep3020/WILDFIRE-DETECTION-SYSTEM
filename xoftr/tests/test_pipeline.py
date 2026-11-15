@@ -229,6 +229,7 @@ def test_ablation_runner_end_to_end(tmp_path, cfg, monkeypatch):
         assert (root / "xoftr_finetune_canopy" / "best.ckpt").exists()
         assert len((root / "xoftr_finetune_canopy" / "history.csv").read_text().splitlines()) == 4
         assert any((root / "matching_pairs").glob("*/sample0/matches.csv"))
+        assert any((root / "preprocessed").glob("*/sample0/alignment_overlay.jpg"))
         assert len((root / "robustness_summary.csv").read_text().splitlines()) >= 4
         decisions = read_json(root / "ablation_decisions.json")
         final = root / decisions["final_runs"][0] / "evaluation" / "test" / "predictions"
