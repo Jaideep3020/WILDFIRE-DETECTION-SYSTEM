@@ -1,0 +1,217 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+import torch
+from tqdm.auto import tqdm
+
+from .common import PROJECT, XOFTR_METHODS, digest, file_sha, read_json, select_device, write_json
+from .dataset import read_rgb, read_mask, supplied_homography, resize_shape
+
+
+class XoFTRMatcher:
+    def __init__(self, cfg):
+        # Do not use upstream DataIOWrapper: its constructor globally disables gradients.
+        sys.path.insert(0, str(PROJECT / "vendor" / "xoftr"))
+        from src.xoftr import XoFTR
+        from src.config.default import get_cfg_defaults
+        def lower(value):
+            return {k.lower(): lower(v) for k, v in value.items()} if hasattr(value, "items") else value
+        self.device = select_device(cfg)
+        self.options = cfg["registration"]
+        checkpoint = Path(self.options["checkpoint"])
+        if not checkpoint.is_file():
+            raise FileNotFoundError(f"XoFTR checkpoint missing: {checkpoint}; run bootstrap.py")
+        self.model = XoFTR(lower(get_cfg_defaults(inference=True))["xoftr"])
+        # Trusted upstream checkpoint, loaded on CPU, never execute arbitrary user checkpoints.
+        state = torch.load(checkpoint, map_location="cpu", weights_only=False)
+        self.model.load_state_dict(state["state_dict"], strict=True)
+        self.model.eval().to(self.device)
+        self.model.requires_grad_(False)
+
+    def tensor(self, image):
+        h, w = image.shape[:2]
+        gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+        if self.options["clahe"]:
+            gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+        scale = self.options["resize"] / max(h, w)
+        nw = max(8, round(w * scale) // 8 * 8)
+        nh = max(8, round(h * scale) // 8 * 8)
+        resized = cv2.resize(gray, (nw, nh), interpolation=cv2.INTER_AREA)
+        tensor = torch.from_numpy(resized).float()[None, None].to(self.device) / 255
+        return tensor, np.array([w / nw, h / nh], np.float32)
+
+    @torch.inference_mode()
+    def __call__(self, rgb, ir):
+        a, scale_a = self.tensor(rgb)
+        b, scale_b = self.tensor(ir)
+        data = {"image0": a, "image1": b}
+        self.model(data)
+        return (data["mkpts0_f"].cpu().numpy() * scale_a,
+                data["mkpts1_f"].cpu().numpy() * scale_b,
+                data["mconf_f"].cpu().numpy())
+
+
+def coverage(points, width, height):
+    return float(cv2.contourArea(cv2.convexHull(points.astype(np.float32))) / (width * height)) if len(points) >= 3 else 0.0
+
+
+def warp_is_plausible(H, rgb_shape, ir_shape):
+    if H is None or not np.isfinite(H).all() or np.linalg.matrix_rank(H) < 3:
+        return False
+    ih, iw = ir_shape[:2]
+    rh, rw = rgb_shape[:2]
+    corners = np.float32([[0, 0], [iw-1, 0], [iw-1, ih-1], [0, ih-1]])
+    denominators = np.c_[corners, np.ones(4)] @ H[2]
+    if np.any(np.abs(denominators) < 1e-8) or not (np.all(denominators > 0) or np.all(denominators < 0)):
+        return False
+    warped = cv2.perspectiveTransform(corners[None], H)[0]
+    if not np.isfinite(warped).all() or not cv2.isContourConvex(warped):
+        return False
+    if cv2.contourArea(warped, oriented=True) <= 0:
+        return False  # Reject reflected/folded mappings.
+    area_fraction = cv2.contourArea(warped) / (rh * rw)
+    if not 0.005 <= area_fraction <= 4.0:
+        return False
+    # A small raster footprint is stable even when polygon edges are coincident
+    # to floating-point precision (intersectConvexConvex can fail in that case).
+    scale = min(1.0, 256 / max(rh, rw))
+    sw, sh = max(1, round(rw * scale)), max(1, round(rh * scale))
+    S = np.diag([sw / rw, sh / rh, 1.0])
+    footprint = cv2.warpPerspective(np.ones((ih, iw), np.uint8), S @ H, (sw, sh), flags=cv2.INTER_NEAREST)
+    return float(footprint.mean()) > 0.005
+
+
+def estimate_homography(rgb_points, ir_points, rgb_shape, ir_shape, options):
+    details = {"accepted": False, "matches": len(rgb_points), "inliers": 0,
+               "inlier_ratio": 0.0, "coverage": 0.0, "median_error_px": None, "reliability": 0.0}
+    if len(rgb_points) < options["min_matches"]:
+        details["reason"] = "insufficient_matches"
+        return None, details
+    # Destination units are ORIGINAL RGB pixels, not matching-image pixels.
+    H, inliers = cv2.findHomography(ir_points, rgb_points, cv2.USAC_MAGSAC,
+                                  options["ransac_threshold_px"], maxIters=10000, confidence=0.999)
+    if H is None or inliers is None:
+        details["reason"] = "homography_fit_failed"
+        return None, details
+    keep = inliers.ravel().astype(bool)
+    if not keep.any():
+        details["reason"] = "no_inliers"
+        return None, details
+    projected = cv2.perspectiveTransform(ir_points[keep][None].astype(np.float32), H)[0]
+    error = float(np.median(np.linalg.norm(projected - rgb_points[keep], axis=1)))
+    cov = min(coverage(rgb_points[keep], rgb_shape[1], rgb_shape[0]),
+              coverage(ir_points[keep], ir_shape[1], ir_shape[0]))
+    ratio = float(keep.mean())
+    accepted = (int(keep.sum()) >= options["min_inliers"] and ratio >= options["min_inlier_ratio"]
+                and cov >= options["min_coverage"] and error <= options["max_median_error_px"]
+                and warp_is_plausible(H, rgb_shape, ir_shape))
+    reliability = ratio * min(1.0, cov / 0.15) * np.exp(-error / options["max_median_error_px"]) if accepted else 0.0
+    details.update(accepted=bool(accepted), inliers=int(keep.sum()), inlier_ratio=ratio,
+                   coverage=cov, median_error_px=error, reliability=float(reliability),
+                   reason="accepted" if accepted else "quality_gate_rejected")
+    return H, details
+
+
+def compare_transforms(H, reference, ir_shape):
+    """Disagreement, NOT ground-truth error: supplied homographies are approximate."""
+    ih, iw = ir_shape[:2]
+    xx, yy = np.meshgrid(np.linspace(0, iw-1, 8), np.linspace(0, ih-1, 6))
+    points = np.float32(np.stack([xx.ravel(), yy.ravel()], axis=1))[None]
+    a, b = cv2.perspectiveTransform(points, H), cv2.perspectiveTransform(points, reference)
+    return float(np.median(np.linalg.norm(a - b, axis=-1)))
+
+
+def prepare_cache(cfg, records, force=False, rgb_corruption="none", severity=0.0):
+    from .dataset import corrupt_rgb
+    method = cfg["registration"]["method"]
+    checkpoint_hash = file_sha(cfg["registration"]["checkpoint"]) if method in XOFTR_METHODS else None
+    # Include source metadata/content stamps so caches cannot silently cross dataset revisions.
+    source_stamp = [{"id": r["id"], "files": r.get("source_hashes") or
+                    {key: file_sha(r[key]) for key in ("rgb", "ir", "mask", "homography")}} for r in records]
+    registration_options = {k: v for k, v in cfg["registration"].items() if k != "checkpoint"}
+    signature = digest({"version": 2, "registration": registration_options, "weights": checkpoint_hash,
+                        "longest": cfg["data"]["working_long_side"], "sources": source_stamp,
+                        "corruption": rgb_corruption, "severity": severity})
+    cache = Path(cfg["cache_root"]) / "prepared" / signature
+    cache.mkdir(parents=True, exist_ok=True)
+    matcher, prepared = None, []
+    exported = []
+    for record in tqdm(records, desc=f"Prepare {method} registration"):
+        item = dict(record)
+        npz_path, report_path = cache / (item["id"] + ".npz"), cache / (item["id"] + ".json")
+        match_path = cache / (item["id"] + "_matches.npz")
+        if force or not npz_path.exists() or not report_path.exists() or (method in XOFTR_METHODS and not match_path.exists()):
+            rgb, ir = read_rgb(item["rgb"]), read_rgb(item["ir"])
+            rgb = corrupt_rgb(rgb, rgb_corruption, severity)
+            label = read_mask(item["mask"], rgb.shape[0], rgb.shape[1])
+            reference = supplied_homography(item["homography"], item["frame"])
+            if method in XOFTR_METHODS:
+                if matcher is None:
+                    matcher = XoFTRMatcher(cfg)
+                a, b, confidence = matcher(rgb, ir)
+                H, report = estimate_homography(a, b, rgb.shape, ir.shape, cfg["registration"])
+                np.savez_compressed(match_path, rgb=a, ir=b, confidence=confidence)
+                if H is not None:
+                    disagreement = compare_transforms(H, reference, ir.shape)
+                    report["reference_disagreement_px"] = disagreement if np.isfinite(disagreement) else None
+                if method == "xoftr_fallback" and not report["accepted"] and warp_is_plausible(reference, rgb.shape, ir.shape):
+                    # Explicit, recorded fallback to the dataset's own homography (never silent).
+                    report["xoftr_reason"] = report.get("reason")
+                    H = reference
+                    report.update(accepted=True, reliability=0.5, reason="fallback_supplied_homography", fallback=True)
+            elif method == "provided":
+                H = reference
+                accepted = warp_is_plausible(H, rgb.shape, ir.shape)
+                report = {"accepted": accepted, "reliability": float(accepted), "reason": "supplied_homography"}
+            else:
+                H = None
+                report = {"accepted": False, "reliability": 0.0, "reason": "rgb_baseline"}
+            report.update(method=method, sync_gap_s=item["sync_gap_s"], matrix=H.tolist() if H is not None else None)
+            if item["sync_gap_s"] > cfg["registration"]["max_sync_gap_s"]:
+                report.update(accepted=False, reliability=0.0, reason="synchronization_gap")
+            nh, nw = resize_shape(*rgb.shape[:2], cfg["data"]["working_long_side"])
+            ir_warp = np.zeros((nh, nw, 3), np.uint8)
+            valid = np.zeros((nh, nw), np.uint8)
+            if report["accepted"]:
+                S = np.diag([nw / rgb.shape[1], nh / rgb.shape[0], 1.0])
+                ir_warp = cv2.warpPerspective(ir, S @ H, (nw, nh), flags=cv2.INTER_LINEAR)
+                # Linear support then erode prevents partially padded interpolation edges being valid.
+                support = cv2.warpPerspective(np.ones(ir.shape[:2], np.float32), S @ H, (nw, nh))
+                valid = cv2.erode((support > 0.999).astype(np.uint8), np.ones((3, 3), np.uint8))
+            np.savez_compressed(npz_path, rgb=cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_AREA),
+                                ir=ir_warp, valid=valid,
+                                label=cv2.resize(label, (nw, nh), interpolation=cv2.INTER_NEAREST),
+                                reliability=np.float32(report["reliability"]))
+            write_json(report_path, report)
+        item.update(cache=str(npz_path.resolve()), registration=str(report_path.resolve()))
+        if method in XOFTR_METHODS and cfg.get("exports", {}).get("save_matching_pairs", True):
+            from .match_export import export_matches
+            destination = export_matches(cfg, item, signature, match_path, report_path,
+                                         corruption=rgb_corruption, severity=severity, force=force)
+            exported.append({"id": item["id"], "split": item["split"], "folder": item["id"]})
+        prepared.append(item)
+    if exported:
+        from .common import run_dir
+        write_json(run_dir(cfg) / "matching_pairs" / signature / "index.json",
+                   {"cache_signature": signature, "samples": exported,
+                    "coordinate_system": "original RGB and thermal pixel coordinates",
+                    "corruption": rgb_corruption, "severity": severity})
+    write_json(cache / "manifest.json", prepared)
+    write_json(Path(cfg["cache_root"]) / f"prepared_{cfg['split']}.json",
+               {"signature": signature, "manifest": str((cache / 'manifest.json').resolve()),
+                "registration_config": cfg["registration"], "working_long_side": cfg["data"]["working_long_side"],
+                "corruption": rgb_corruption, "severity": severity})
+    return prepared
+
+
+def prepared_records(cfg):
+    pointer = read_json(Path(cfg["cache_root"]) / f"prepared_{cfg['split']}.json")
+    if pointer["registration_config"] != cfg["registration"] or pointer["working_long_side"] != cfg["data"]["working_long_side"]:
+        raise ValueError("Prepared cache does not match configuration; rerun prepare")
+    if pointer["corruption"] != "none":
+        raise ValueError("Current cache is a corruption experiment; rerun prepare before training/evaluation")
+    return read_json(pointer["manifest"])
