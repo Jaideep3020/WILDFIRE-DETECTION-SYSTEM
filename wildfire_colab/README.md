@@ -7,26 +7,40 @@
 2. Open `RUN_IN_COLAB.ipynb` in Colab on an L4 GPU and run the cells in order.
 3. First run with `QUICK_TEST = True` (a few minutes), then set it to `False`.
 
-`ablate.py` runs the study and is safe to rerun after a disconnect:
+`ablate.py` runs the study and is safe to rerun after a disconnect. Order of work:
+
+1. **Data**: copy HotSight from Drive to local disk once per session, audit every pair.
+2. **Registration study** (needs the XoFTR checkpoint): pretrained XoFTR matches for **every image pair**
+   (saved to `matching_pairs/`), XoFTR **fine-tuning** on the training split with homography supervision
+   (`xoftr_finetune_<split>/`), then a quality table for pretrained / fine-tuned / pooled / CLAHE matching
+   (`registration_summary.csv`).
+3. **Baseline**: RGB-only MiT-B0. Every later run reports its difference from this baseline.
+4. **Ablation steps** (winner by **validation** mIoU is carried forward; test scores never choose):
 
 | Step | Factor | Variants |
 |---|---|---|
-| A | Fusion | `rgb`, `thermal`, `early` (7-channel stacking), `cmx`, `cmx_gated` |
-| B | Registration | supplied homography vs `xoftr` vs `xoftr_fallback` (XoFTR, else supplied) |
+| A | Fusion x encoder | {`rgb`, `thermal`, `early`, `cmx`, `cmx_gated`} x {MiT-B0, MiT-B2} |
+| B | Registration | `xoftr`, `xoftr_fallback`, `xoftr_pooled`, fine-tuned fallback, fine-tuned pooled, CLAHE-before-matching (vs supplied homography) |
 | C | Thermal pre-processing | `color` vs `gray_clahe` (grayscale + CLAHE + gradient) |
 | D | Training regularisation | thermal dropout off; RGB corruption augmentation off |
-| E | Backbone | MiT-B0 vs MiT-B2 |
 
-The winner of each step (best **validation** mIoU) is carried forward. The final configuration is
-trained on both held-out-site splits, its masks/overlays are saved, and robustness tests run
-(fog, smoke, dark, blur, missing thermal). The dataset is copied once per session from
-`drive_data_root` (your Drive copy) to local disk; it is not re-downloaded.
+5. **Final**: the winning configuration and the baseline on both held-out-site splits, masks/overlays saved,
+   robustness tests (fog, smoke, dark, blur, missing thermal) for both.
 
-Saved in `MyDrive/HotSightRuns/`: `ablation_summary.csv`, `robustness_summary.csv`,
-`ablation_decisions.json`, `ablation_errors.csv`, `FINAL_RESULTS.md`, and one folder per run
-(`history.csv`, `best.pt`, `last.pt`, `evaluation/test/metrics.json`, `per_image.csv`, predictions).
+Registration methods: `xoftr` = per-pair homography, thermal disabled when the fit is rejected;
+`xoftr_fallback` = per-pair, else the supplied homography; `xoftr_pooled` = one homography per supplied
+frame range fitted to the matches of all its frames, else supplied. `registration.weights` selects
+`pretrained` or `finetuned` XoFTR. XoFTR fine-tuning selects its checkpoint on validation pairs by agreement
+with the supplied homography; epoch 0 is the pretrained model, so the selected checkpoint is never worse
+than pretrained on that measure. The supplied homographies are approximate, so this is domain adaptation,
+not a gain in ground-truth accuracy.
 
-Not included yet: XoFTR fine-tuning (XoFTR is used frozen), GAN-based pre-processing, pseudo-label training.
+Saved in `MyDrive/HotSightRuns/`: `registration_summary.csv`, `ablation_summary.csv` (with
+`delta_*_vs_baseline` columns), `robustness_summary.csv`, `ablation_decisions.json`, `ablation_errors.csv`,
+`FINAL_RESULTS.md`, `matching_pairs/`, `xoftr_finetune_<split>/`, and one folder per run (`history.csv`,
+`best.pt`, `last.pt`, `evaluation/test/metrics.json`, `per_image.csv`, predictions for final runs).
+
+Not included: GAN-based pre-processing, pseudo-label training, multiple seeds per experiment.
 
 ---
 

@@ -184,25 +184,55 @@ def test_matching_pairs_export(tmp_path, cfg, count):
     assert export_matches(cfg, record, "test_signature", path, report) == destination
 
 
+def fake_xoftr_checkpoint():
+    """Random-weight XoFTR checkpoint so the matching / fine-tuning code paths run without the real file."""
+    import sys
+    sys.path.insert(0, str(PROJECT / "vendor" / "xoftr"))
+    from src.xoftr import XoFTR
+    from src.config.default import get_cfg_defaults
+    def lower(value):
+        return {k.lower(): lower(v) for k, v in value.items()} if hasattr(value, "items") else value
+    path = PROJECT / "weights" / "weights_xoftr_640.ckpt"
+    if path.exists():
+        return None
+    path.parent.mkdir(exist_ok=True)
+    torch.manual_seed(0)
+    torch.save({"state_dict": XoFTR(lower(get_cfg_defaults())["xoftr"]).state_dict()}, path)
+    return path
+
+
 def test_ablation_runner_end_to_end(tmp_path, cfg, monkeypatch):
     import ablate
     from wildfire.registration import prepare_cache
-    records = make_records(tmp_path)
-    monkeypatch.setattr(ablate, "prepare", lambda c: prepare_cache(c, records))
-    monkeypatch.setattr(ablate, "ROBUSTNESS", [("smoke", 0.5), ("thermal_off", 1.0)])
-    monkeypatch.setattr(ablate, "STEPS", {"A": ("fusion", [{"model.name": "rgb"}, {"model.name": "cmx_gated"}]),
-                                          "C": ("thermal_preprocessing", [{"data.thermal_repr": "gray_clahe"}])})
-    config = tmp_path / "cfg.json"
-    write_json(config, cfg)
-    monkeypatch.setattr("sys.argv", ["ablate.py", "--config", str(config), "--steps", "A,C",
-                                     "--split", "canopy", "--final-splits", "canopy"])
-    torch.set_num_threads(2)
-    ablate.main()
-    ablate.main()  # second call must resume/skip without error
-    root = Path(cfg["output_root"])
-    assert not (root / "ablation_errors.csv").exists(), (root / "ablation_errors.csv").read_text()
-    assert len((root / "ablation_summary.csv").read_text().splitlines()) >= 3
-    assert len((root / "robustness_summary.csv").read_text().splitlines()) == 4
-    decisions = read_json(root / "ablation_decisions.json")
-    final = root / decisions["final_runs"][0] / "evaluation" / "test" / "predictions"
-    assert any(final.glob("*/labels.png")) and (root / "FINAL_RESULTS.md").exists()
+    created = fake_xoftr_checkpoint()
+    try:
+        records = make_records(tmp_path)
+        cfg["registration"]["resize"] = 128
+        cfg["xoftr_finetune"] = {"epochs": 2, "batch_size": 2, "height": 256, "width": 320, "freeze_backbone_epochs": 1}
+        monkeypatch.setattr(ablate, "prepare", lambda c: prepare_cache(c, records))
+        monkeypatch.setattr(ablate, "ROBUSTNESS", [("smoke", 0.5), ("thermal_off", 1.0)])
+        monkeypatch.setitem(ablate.STEPS, "B", ("registration", [
+            {"registration.method": "xoftr_pooled"},
+            {"registration.method": "xoftr_fallback", "registration.weights": "finetuned"}]))
+        config = tmp_path / "cfg.json"
+        write_json(config, cfg)
+        monkeypatch.setattr("sys.argv", ["ablate.py", "--config", str(config), "--steps", "A,B,C", "--split", "canopy",
+                                         "--final-splits", "canopy", "--fusion", "rgb,cmx_gated", "--backbones", "mit_b0"])
+        torch.set_num_threads(2)
+        ablate.main()
+        ablate.main()  # second call must resume/skip without error
+        root = Path(cfg["output_root"])
+        assert not (root / "ablation_errors.csv").exists(), (root / "ablation_errors.csv").read_text()
+        summary = (root / "ablation_summary.csv").read_text().splitlines()
+        assert len(summary) >= 5 and "delta_test_mIoU_vs_baseline" in summary[0]
+        assert (root / "registration_summary.csv").exists()
+        assert (root / "xoftr_finetune_canopy" / "best.ckpt").exists()
+        assert len((root / "xoftr_finetune_canopy" / "history.csv").read_text().splitlines()) == 4
+        assert any((root / "matching_pairs").glob("*/sample0/matches.csv"))
+        assert len((root / "robustness_summary.csv").read_text().splitlines()) >= 4
+        decisions = read_json(root / "ablation_decisions.json")
+        final = root / decisions["final_runs"][0] / "evaluation" / "test" / "predictions"
+        assert any(final.glob("*/labels.png")) and (root / "FINAL_RESULTS.md").exists()
+    finally:
+        if created:
+            created.unlink()

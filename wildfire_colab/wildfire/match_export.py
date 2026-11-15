@@ -13,7 +13,7 @@ from .dataset import corrupt_rgb, read_rgb
 
 def export_matches(cfg, record, signature, match_path, report_path,
                    corruption="none", severity=0.0, force=False):
-    destination = run_dir(cfg) / "matching_pairs" / signature / record["id"]
+    destination = Path(cfg["output_root"]) / "matching_pairs" / signature / record["id"]
     outputs = [destination / name for name in ("matches.npz", "matches.csv", "matches.jpg", "registration.json")]
     if not force and all(p.is_file() for p in outputs):
         return destination
@@ -30,7 +30,7 @@ def export_matches(cfg, record, signature, match_path, report_path,
         writer.writerow(["rgb_x", "rgb_y", "thermal_x", "thermal_y", "match_confidence", "reprojection_error_rgb_px"])
         for p, q, score, error in zip(a, b, confidence, errors):
             writer.writerow([*map(float, p), *map(float, q), float(score), float(error) if np.isfinite(error) else ""])
-    shutil.copy2(match_path, destination / "matches.npz")
+    shutil.copyfile(match_path, destination / "matches.npz")
     report.update(sample_id=record["id"], split=record["split"],
                   coordinate_system="original unresized RGB and thermal pixel coordinates",
                   rgb_source=record["rgb"], thermal_source=record["ir"],
