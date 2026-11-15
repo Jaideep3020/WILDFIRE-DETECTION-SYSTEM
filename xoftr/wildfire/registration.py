@@ -193,7 +193,7 @@ def prepare_cache(cfg, records, force=False, rgb_corruption="none", severity=0.0
             report["pooled_frames"] = len(members)
             pooled[key] = (H, report)
 
-    prepared, exported = [], []
+    prepared, exported, preprocessed = [], [], False
     for record in tqdm(records, desc=f"Prepare {method} registration"):
         item = dict(record)
         npz_path, report_path = cache / (item["id"] + ".npz"), cache / (item["id"] + ".json")
@@ -251,7 +251,16 @@ def prepare_cache(cfg, records, force=False, rgb_corruption="none", severity=0.0
             export_matches(cfg, item, signature, match_file(item), report_path,
                            corruption=rgb_corruption, severity=severity, force=force)
             exported.append({"id": item["id"], "split": item["split"], "folder": item["id"]})
+        if rgb_corruption == "none" and cfg.get("exports", {}).get("save_preprocessed", True):
+            from .preprocess_export import export_preprocessed
+            export_preprocessed(cfg, item, signature, force=force)
+            preprocessed = True
         prepared.append(item)
+    if preprocessed:
+        write_json(Path(cfg["output_root"]) / "preprocessed" / signature / "index.json",
+                   {"cache_signature": signature, "method": method, "weights": cfg["registration"].get("weights", "pretrained"),
+                    "matching_clahe": cfg["registration"]["clahe"], "working_long_side": cfg["data"]["working_long_side"],
+                    "samples": len(prepared)})
     if exported:
         write_json(Path(cfg["output_root"]) / "matching_pairs" / signature / "index.json",
                    {"cache_signature": signature, "samples": exported, "method": method,

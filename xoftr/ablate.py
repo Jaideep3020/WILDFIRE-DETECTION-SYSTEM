@@ -7,6 +7,7 @@ skipped rather than stopping the study. After a Colab disconnect, simply rerun.
 Outputs under <output_root>/ (Google Drive):
   registration_summary.csv    XoFTR pretrained / fine-tuned / pooled / CLAHE alignment quality
   matching_pairs/             XoFTR matches for every image pair (NPZ, CSV, preview JPG)
+  preprocessed/               aligned thermal, valid mask, CLAHE version and overlay for every image pair
   xoftr_finetune_<split>/     fine-tuned XoFTR checkpoint and its history.csv
   ablation_summary.csv        one row per finished experiment, with differences from the baseline
   ablation_decisions.json     which variant won each step, and the final configuration
@@ -371,6 +372,8 @@ def main():
     parser.add_argument("--fusion", default=",".join(FUSION_MODELS), help="fusion models for step A")
     parser.add_argument("--backbones", default="mit_b0,mit_b2", help="encoders for step A")
     parser.add_argument("--no-registration-study", action="store_true")
+    parser.add_argument("--save-all-predictions", action="store_true",
+                        help="save masks/overlays for EVERY experiment, not only the final runs (large)")
     parser.add_argument("--quick", action="store_true", help="fewer registration variants, for a fast end-to-end check")
     parser.add_argument("--split", default="graminoid", help="held-out split used for the ablation")
     parser.add_argument("--final-splits", default="graminoid,canopy", help="splits for the final model")
@@ -405,7 +408,7 @@ def main():
     def consider(overrides):
         cfg = configure(base, overrides, args.split)
         if cfg["run_name"] not in done:
-            done[cfg["run_name"]] = run_experiment(cfg)
+            done[cfg["run_name"]] = run_experiment(cfg, save_predictions=args.save_all_predictions)
         score = done[cfg["run_name"]]
         if score is not None:
             entry = {"overrides": dict(overrides), "score": score, "name": cfg["run_name"]}
@@ -446,7 +449,7 @@ def main():
     for split in final_splits:
         study(split)   # fine-tuned XoFTR and matching pairs for this split's training set
         reference = configure(base, BASELINE, split)
-        run_experiment(reference)
+        run_experiment(reference, save_predictions=True)   # baseline masks/overlays for comparison
         cfg = configure(base, best["overrides"], split)
         run_experiment(cfg, save_predictions=True)   # saves masks, overlays and region files to Drive
         decisions["final_runs"].append(cfg["run_name"])

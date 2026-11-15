@@ -9,7 +9,8 @@
   "device": "cuda",
   "exports": {
     "save_matching_pairs": true,
-    "max_visualized_matches": 150
+    "max_visualized_matches": 150,
+    "save_preprocessed": true
   },
   "registration": {
     "method": "provided",
