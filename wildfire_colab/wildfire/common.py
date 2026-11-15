@@ -58,8 +58,8 @@ def load_config(path):
     return normalize_config(cfg)
 
 
-REGISTRATION_METHODS = ("xoftr", "xoftr_fallback", "provided", "rgb")
-XOFTR_METHODS = ("xoftr", "xoftr_fallback")
+REGISTRATION_METHODS = ("xoftr", "xoftr_fallback", "xoftr_pooled", "provided", "rgb")
+XOFTR_METHODS = ("xoftr", "xoftr_fallback", "xoftr_pooled")
 MODEL_NAMES = ("rgb", "thermal", "early", "cmx", "cmx_gated")
 BACKBONES = ("mit_b0", "mit_b2")
 THERMAL_REPRS = ("color", "gray_clahe")
@@ -75,6 +75,12 @@ def normalize_config(cfg):
         raise ValueError(f"model.name must be one of {MODEL_NAMES}")
     if cfg["model"]["backbone"] not in BACKBONES:
         raise ValueError(f"model.backbone must be one of {BACKBONES}")
+    cfg["registration"].setdefault("weights", "pretrained")
+    if cfg["registration"]["weights"] not in ("pretrained", "finetuned"):
+        raise ValueError("registration.weights must be pretrained or finetuned")
+    cfg["registration"]["checkpoint"] = (str(Path(cfg["output_root"]) / f"xoftr_finetune_{cfg['split']}" / "best.ckpt")
+                                         if cfg["registration"]["weights"] == "finetuned"
+                                         else "weights/weights_xoftr_640.ckpt")
     cfg["data"].setdefault("thermal_repr", "color")
     if cfg["data"]["thermal_repr"] not in THERMAL_REPRS:
         raise ValueError(f"data.thermal_repr must be one of {THERMAL_REPRS}")

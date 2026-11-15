@@ -5,7 +5,10 @@ continues from the last finished epoch, and a failing experiment is logged and
 skipped rather than stopping the study. After a Colab disconnect, simply rerun.
 
 Outputs under <output_root>/ (Google Drive):
-  ablation_summary.csv        one row per finished experiment (validation and test scores)
+  registration_summary.csv    XoFTR pretrained / fine-tuned / pooled / CLAHE alignment quality
+  matching_pairs/             XoFTR matches for every image pair (NPZ, CSV, preview JPG)
+  xoftr_finetune_<split>/     fine-tuned XoFTR checkpoint and its history.csv
+  ablation_summary.csv        one row per finished experiment, with differences from the baseline
   ablation_decisions.json     which variant won each step, and the final configuration
   ablation_errors.csv         experiments that failed or were skipped, with the reason
   robustness_summary.csv      corruption / missing-thermal tests of the final models
@@ -28,14 +31,40 @@ from wildfire.common import (XOFTR_METHODS, digest, load_config, normalize_confi
 
 # Each step tests variants of ONE factor. The variant with the best VALIDATION mIoU is
 # carried into the next step; test scores never influence a choice.
+FUSION_MODELS = ("rgb", "thermal", "early", "cmx", "cmx_gated")
+BASELINE = {"model.name": "rgb", "model.backbone": "mit_b0"}   # every run is compared with this
 STEPS = {
-    "A": ("fusion", [{"model.name": m} for m in ("rgb", "thermal", "early", "cmx", "cmx_gated")]),
-    "B": ("registration", [{"registration.method": m} for m in ("xoftr", "xoftr_fallback")]),
+    # "A" (every fusion model x every encoder) is built in main() from --fusion / --backbones.
+    "B": ("registration", [
+        {"registration.method": "xoftr"},                                        # per-pair XoFTR, no fallback
+        {"registration.method": "xoftr_fallback"},                               # per-pair, else supplied
+        {"registration.method": "xoftr_pooled"},                                 # one fit per frame range
+        {"registration.method": "xoftr_fallback", "registration.weights": "finetuned"},
+        {"registration.method": "xoftr_pooled", "registration.weights": "finetuned"},
+        {"registration.method": "xoftr_fallback", "registration.clahe": True},   # CLAHE before matching
+    ]),
     "C": ("thermal_preprocessing", [{"data.thermal_repr": "gray_clahe"}]),
     "D": ("training_regularization", [{"training.thermal_dropout": 0.0},
                                       {"training.rgb_corruption_probability": 0.0}]),
-    "E": ("backbone", [{"model.backbone": "mit_b2", "training.batch_size": 4}]),
 }
+REGISTRATION_VARIANTS = [
+    {"registration.method": "xoftr"},
+    {"registration.method": "xoftr_pooled"},
+    {"registration.method": "xoftr", "registration.clahe": True},
+    {"registration.method": "xoftr", "registration.weights": "finetuned"},
+    {"registration.method": "xoftr_pooled", "registration.weights": "finetuned"},
+]
+
+
+def fusion_step(fusion, backbones, batch_size):
+    variants = []
+    for backbone in backbones:
+        for model in fusion:
+            variant = {"model.name": model, "model.backbone": backbone}
+            if backbone != "mit_b0":
+                variant["training.batch_size"] = max(1, batch_size // 2)   # larger encoder, less memory
+            variants.append(variant)
+    return ("fusion_x_encoder", variants)
 THERMAL_STEPS = {"B", "C"}  # meaningless for an RGB-only model
 ROBUSTNESS = [("fog", 0.2), ("fog", 0.4), ("fog", 0.6), ("smoke", 0.3), ("smoke", 0.6), ("smoke", 0.9),
               ("dark", 0.3), ("dark", 0.6), ("blur", 0.4), ("blur", 0.8), ("thermal_off", 1.0)]
@@ -101,6 +130,47 @@ def prepare(cfg):
     manifest = Path(cfg["cache_root"]) / f"manifest_{cfg['split']}.json"
     records = load_manifest(cfg) if manifest.exists() else build_manifest(cfg)
     return prepare_cache(cfg, records)
+
+
+def registration_study(base, split):
+    """Matching pairs for EVERY image, XoFTR fine-tuning, and a registration quality table."""
+    from wildfire.common import PROJECT
+    from wildfire.registration import registration_summary
+    from wildfire.xoftr_finetune import finetune
+    root = Path(base["output_root"])
+    if not (PROJECT / "weights" / "weights_xoftr_640.ckpt").is_file():
+        print("[skip] registration study: weights/weights_xoftr_640.ckpt not found")
+        log_error(root, f"registration_study_{split}", "setup", "skipped: XoFTR checkpoint missing")
+        return
+    rows = []
+    try:
+        cfg = configure(base, {"registration.method": "xoftr"}, split)
+        records = prepare(cfg)          # runs pretrained XoFTR on all pairs and exports the matches
+        try:
+            finetune(cfg, records)
+        except Exception as error:
+            traceback.print_exc()
+            log_error(root, f"xoftr_finetune_{split}", "finetune", f"{type(error).__name__}: {error}")
+        free_memory()
+        for variant in REGISTRATION_VARIANTS:
+            cfg = configure(base, variant, split)
+            if not Path(cfg["registration"]["checkpoint"]).is_file():
+                continue
+            try:
+                summary = registration_summary(prepare(cfg))
+                rows.append({"split": split, "method": cfg["registration"]["method"],
+                             "weights": cfg["registration"]["weights"], "clahe": cfg["registration"]["clahe"], **summary})
+            except Exception as error:
+                traceback.print_exc()
+                log_error(root, f"registration_{split}_{variant}", "prepare", f"{type(error).__name__}: {error}")
+            free_memory()
+    except Exception as error:
+        traceback.print_exc()
+        log_error(root, f"registration_study_{split}", "prepare", f"{type(error).__name__}: {error}")
+    if rows:
+        write_json(root / f"registration_summary_{split}.json", rows)
+        merged = [r for p in sorted(root.glob("registration_summary_*.json")) for r in read_json(p)]
+        write_csv(root / "registration_summary.csv", merged)
 
 
 def val_score(cfg):
@@ -172,6 +242,8 @@ def collect_summary(root):
         full, foot = m["full_rgb"], m["supplied_reference_footprint"]
         row = {"run_name": folder.name, "split": cfg["split"], "model": cfg["model"]["name"],
                "registration": cfg["registration"]["method"], "backbone": cfg["model"]["backbone"],
+               "xoftr_weights": cfg["registration"].get("weights", "pretrained"),
+               "matching_clahe": cfg["registration"]["clahe"],
                "thermal_repr": cfg["data"].get("thermal_repr", "color"),
                "thermal_dropout": cfg["training"]["thermal_dropout"],
                "rgb_corruption_p": cfg["training"]["rgb_corruption_probability"],
@@ -188,6 +260,15 @@ def collect_summary(root):
         row["registration_unavailable_frames"] = m["registration_unavailable_frames"]
         row["seconds_per_frame"] = m["segmentation_seconds_per_frame"]
         rows.append(row)
+    # Differences from the baseline (RGB-only, MiT-B0, default training) of the same split.
+    for row in rows:
+        reference = next((r for r in rows if r["split"] == row["split"] and r["model"] == BASELINE["model.name"]
+                          and r["backbone"] == BASELINE["model.backbone"] and r["thermal_dropout"] > 0
+                          and r["rgb_corruption_p"] > 0), None)
+        row["is_baseline"] = reference is row
+        for key in ("best_val_mIoU", "test_mIoU", "test_macro_F1", "test_IoU_active", "test_IoU_smoldering"):
+            ok = reference is not None and row[key] is not None and reference[key] is not None
+            row[f"delta_{key}_vs_baseline"] = row[key] - reference[key] if ok else None
     if rows:
         write_csv(root / "ablation_summary.csv", rows)
     return rows
@@ -267,14 +348,16 @@ def write_report(root, decisions):
         lines.append("")
     summary = {r["run_name"]: r for r in collect_summary(root)}
     lines += ["## Final configuration", "", f"`{decisions.get('final_overrides')}`", "",
-              "| run | val mIoU | test mIoU | Active IoU | Smoldering IoU | footprint mIoU |", "|---|---|---|---|---|---|"]
+              "| run | val mIoU | test mIoU | test macro-F1 | Active IoU | Smoldering IoU | test mIoU vs baseline |",
+              "|---|---|---|---|---|---|---|"]
     def fmt(v):
         return "n/a" if v in (None, "") else f"{float(v):.4f}"
-    for name in decisions.get("final_runs", []):
+    for name in list(dict.fromkeys(decisions.get("baseline_runs", []) + decisions.get("final_runs", []))):
         r = summary.get(name)
         if r:
-            lines.append(f"| {name} | {fmt(r['best_val_mIoU'])} | {fmt(r['test_mIoU'])} | {fmt(r['test_IoU_active'])} "
-                         f"| {fmt(r['test_IoU_smoldering'])} | {fmt(r['footprint_mIoU'])} |")
+            lines.append(f"| {name} | {fmt(r['best_val_mIoU'])} | {fmt(r['test_mIoU'])} | {fmt(r['test_macro_F1'])} "
+                         f"| {fmt(r['test_IoU_active'])} | {fmt(r['test_IoU_smoldering'])} "
+                         f"| {fmt(r['delta_test_mIoU_vs_baseline'])} |")
     lines += ["", "Full tables: `ablation_summary.csv`, `robustness_summary.csv`. "
               "Segmentation masks and overlays: `<run>/evaluation/test/predictions/`.", ""]
     text = "\n".join(lines)
@@ -284,7 +367,11 @@ def write_report(root, decisions):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default="local_config.json")
-    parser.add_argument("--steps", default="A,B,C,D,E", help="comma-separated subset of A,B,C,D,E")
+    parser.add_argument("--steps", default="A,B,C,D", help="comma-separated subset of A,B,C,D")
+    parser.add_argument("--fusion", default=",".join(FUSION_MODELS), help="fusion models for step A")
+    parser.add_argument("--backbones", default="mit_b0,mit_b2", help="encoders for step A")
+    parser.add_argument("--no-registration-study", action="store_true")
+    parser.add_argument("--quick", action="store_true", help="fewer registration variants, for a fast end-to-end check")
     parser.add_argument("--split", default="graminoid", help="held-out split used for the ablation")
     parser.add_argument("--final-splits", default="graminoid,canopy", help="splits for the final model")
     parser.add_argument("--no-robustness", action="store_true")
@@ -293,7 +380,23 @@ def main():
     root = Path(base["output_root"])
     root.mkdir(parents=True, exist_ok=True)
     decisions_path = root / "ablation_decisions.json"
-    decisions = {"ablation_split": args.split, "steps": []}
+    decisions = {"ablation_split": args.split, "steps": [], "baseline": BASELINE}
+    final_splits = [s.strip() for s in args.final_splits.split(",") if s.strip()]
+    steps = dict(STEPS)
+    if args.quick:
+        steps["B"] = ("registration", [{"registration.method": "xoftr_fallback", "registration.weights": "finetuned"}])
+        REGISTRATION_VARIANTS[:] = [{"registration.method": "xoftr", "registration.weights": "finetuned"}]
+    steps["A"] = fusion_step([m.strip() for m in args.fusion.split(",") if m.strip()],
+                             [b.strip() for b in args.backbones.split(",") if b.strip()],
+                             base["training"]["batch_size"])
+    studied = set()
+
+    def study(split):
+        if not args.no_registration_study and split not in studied:
+            studied.add(split)
+            registration_study(base, split)
+
+    study(args.split)
 
     best = {"overrides": {}, "score": None, "name": None}          # best overall
     best_thermal = {"overrides": {}, "score": None, "name": None}  # best model that uses thermal
@@ -312,8 +415,9 @@ def main():
                 best_thermal.update(entry)
         return {"run_name": cfg["run_name"], "val_mIoU": score, "overrides": dict(overrides)}
 
+    consider(BASELINE)   # the baseline always runs first
     for key in [s.strip().upper() for s in args.steps.split(",") if s.strip()]:
-        factor, variants = STEPS[key]
+        factor, variants = steps[key]
         start = best
         if key in THERMAL_STEPS and get(configure(base, best["overrides"], args.split), "model.name") == "rgb":
             if best_thermal["score"] is None:
@@ -338,13 +442,20 @@ def main():
         return
     decisions["final_overrides"] = best["overrides"]
     decisions["final_runs"] = []
-    for split in [s.strip() for s in args.final_splits.split(",") if s.strip()]:
+    decisions["baseline_runs"] = []
+    for split in final_splits:
+        study(split)   # fine-tuned XoFTR and matching pairs for this split's training set
+        reference = configure(base, BASELINE, split)
+        run_experiment(reference)
         cfg = configure(base, best["overrides"], split)
         run_experiment(cfg, save_predictions=True)   # saves masks, overlays and region files to Drive
         decisions["final_runs"].append(cfg["run_name"])
+        decisions["baseline_runs"].append(reference["run_name"])
         write_json(decisions_path, decisions)
         if not args.no_robustness:
             robustness(cfg)
+            if reference["run_name"] != cfg["run_name"]:
+                robustness(reference)   # so robustness can be compared with the baseline
     collect_summary(root)
     collect_robustness(root)
     write_report(root, decisions)

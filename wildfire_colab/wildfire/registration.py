@@ -9,7 +9,7 @@ import torch
 from tqdm.auto import tqdm
 
 from .common import PROJECT, XOFTR_METHODS, digest, file_sha, read_json, select_device, write_json
-from .dataset import read_rgb, read_mask, supplied_homography, resize_shape
+from .dataset import frame_number, read_rgb, read_mask, supplied_homography, resize_shape
 
 
 class XoFTRMatcher:
@@ -125,40 +125,96 @@ def compare_transforms(H, reference, ir_shape):
     return float(np.median(np.linalg.norm(a - b, axis=-1)))
 
 
+def range_key(record):
+    """(clip, homography-range) group: frames that share one supplied homography."""
+    number = frame_number(record["frame"])
+    for index, subset in enumerate(read_json(record["homography"])["subsets"]):
+        if frame_number(subset["frame_start"]) <= number <= frame_number(subset["frame_end"]):
+            return f"{Path(record['homography']).parent.parent}#{index}"
+    return f"{record['id']}#none"
+
+
 def prepare_cache(cfg, records, force=False, rgb_corruption="none", severity=0.0):
     from .dataset import corrupt_rgb
     method = cfg["registration"]["method"]
-    checkpoint_hash = file_sha(cfg["registration"]["checkpoint"]) if method in XOFTR_METHODS else None
+    uses_xoftr = method in XOFTR_METHODS
+    checkpoint_hash = file_sha(cfg["registration"]["checkpoint"]) if uses_xoftr else None
     # Include source metadata/content stamps so caches cannot silently cross dataset revisions.
     source_stamp = [{"id": r["id"], "files": r.get("source_hashes") or
                     {key: file_sha(r[key]) for key in ("rgb", "ir", "mask", "homography")}} for r in records]
     registration_options = {k: v for k, v in cfg["registration"].items() if k != "checkpoint"}
-    signature = digest({"version": 2, "registration": registration_options, "weights": checkpoint_hash,
+    signature = digest({"version": 3, "registration": registration_options, "weights": checkpoint_hash,
                         "longest": cfg["data"]["working_long_side"], "sources": source_stamp,
                         "corruption": rgb_corruption, "severity": severity})
     cache = Path(cfg["cache_root"]) / "prepared" / signature
     cache.mkdir(parents=True, exist_ok=True)
-    matcher, prepared = None, []
-    exported = []
+    # Raw XoFTR matches depend only on weights, matching resolution, CLAHE and the images, so
+    # they are shared by xoftr / xoftr_fallback / xoftr_pooled.
+    match_cache = Path(cfg["cache_root"]) / "matches" / digest({"weights": checkpoint_hash,
+        "resize": cfg["registration"]["resize"], "clahe": cfg["registration"]["clahe"],
+        "corruption": rgb_corruption, "severity": severity})
+
+    def match_file(record):
+        return match_cache / (record["id"] + ".npz")
+
+    def load_matches(record):
+        with np.load(match_file(record), allow_pickle=False) as z:
+            return z["rgb"], z["ir"], z["confidence"]
+
+    if uses_xoftr:
+        match_cache.mkdir(parents=True, exist_ok=True)
+        matcher = None
+        for record in tqdm(records, desc="XoFTR matching pairs"):
+            if not force and match_file(record).exists():
+                continue
+            if matcher is None:
+                matcher = XoFTRMatcher(cfg)
+            rgb = corrupt_rgb(read_rgb(record["rgb"]), rgb_corruption, severity)
+            a, b, confidence = matcher(rgb, read_rgb(record["ir"]))
+            tmp = match_file(record).with_suffix(".tmp.npz")
+            np.savez_compressed(tmp, rgb=a, ir=b, confidence=confidence)
+            tmp.replace(match_file(record))
+        del matcher
+
+    pooled = {}
+    if method == "xoftr_pooled":
+        # One homography per supplied frame range, fitted to the matches of ALL its frames.
+        groups = {}
+        for record in records:
+            if record["sync_gap_s"] <= cfg["registration"]["max_sync_gap_s"]:
+                groups.setdefault(range_key(record), []).append(record)
+        for key, members in tqdm(groups.items(), desc="Pooled homographies"):
+            parts = [load_matches(r) for r in members]
+            a = np.concatenate([p[0] for p in parts]) if parts else np.zeros((0, 2), np.float32)
+            b = np.concatenate([p[1] for p in parts]) if parts else np.zeros((0, 2), np.float32)
+            first = members[0]
+            H, report = estimate_homography(a, b, (first["height"], first["width"]),
+                                            (first["ir_height"], first["ir_width"]), cfg["registration"])
+            report["pooled_frames"] = len(members)
+            pooled[key] = (H, report)
+
+    prepared, exported = [], []
     for record in tqdm(records, desc=f"Prepare {method} registration"):
         item = dict(record)
         npz_path, report_path = cache / (item["id"] + ".npz"), cache / (item["id"] + ".json")
-        match_path = cache / (item["id"] + "_matches.npz")
-        if force or not npz_path.exists() or not report_path.exists() or (method in XOFTR_METHODS and not match_path.exists()):
+        if force or not npz_path.exists() or not report_path.exists():
             rgb, ir = read_rgb(item["rgb"]), read_rgb(item["ir"])
             rgb = corrupt_rgb(rgb, rgb_corruption, severity)
             label = read_mask(item["mask"], rgb.shape[0], rgb.shape[1])
             reference = supplied_homography(item["homography"], item["frame"])
-            if method in XOFTR_METHODS:
-                if matcher is None:
-                    matcher = XoFTRMatcher(cfg)
-                a, b, confidence = matcher(rgb, ir)
-                H, report = estimate_homography(a, b, rgb.shape, ir.shape, cfg["registration"])
-                np.savez_compressed(match_path, rgb=a, ir=b, confidence=confidence)
+            if uses_xoftr:
+                if method == "xoftr_pooled":
+                    H, report = pooled.get(range_key(item), (None, {"accepted": False, "reliability": 0.0,
+                                                                    "reason": "no_pooled_estimate"}))
+                    report = dict(report)
+                else:
+                    a, b, _ = load_matches(item)
+                    H, report = estimate_homography(a, b, rgb.shape, ir.shape, cfg["registration"])
                 if H is not None:
                     disagreement = compare_transforms(H, reference, ir.shape)
                     report["reference_disagreement_px"] = disagreement if np.isfinite(disagreement) else None
-                if method == "xoftr_fallback" and not report["accepted"] and warp_is_plausible(reference, rgb.shape, ir.shape):
+                if method in ("xoftr_fallback", "xoftr_pooled") and not report["accepted"] \
+                        and warp_is_plausible(reference, rgb.shape, ir.shape):
                     # Explicit, recorded fallback to the dataset's own homography (never silent).
                     report["xoftr_reason"] = report.get("reason")
                     H = reference
@@ -182,22 +238,24 @@ def prepare_cache(cfg, records, force=False, rgb_corruption="none", severity=0.0
                 # Linear support then erode prevents partially padded interpolation edges being valid.
                 support = cv2.warpPerspective(np.ones(ir.shape[:2], np.float32), S @ H, (nw, nh))
                 valid = cv2.erode((support > 0.999).astype(np.uint8), np.ones((3, 3), np.uint8))
-            np.savez_compressed(npz_path, rgb=cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_AREA),
+            tmp = npz_path.with_suffix(".tmp.npz")
+            np.savez_compressed(tmp, rgb=cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_AREA),
                                 ir=ir_warp, valid=valid,
                                 label=cv2.resize(label, (nw, nh), interpolation=cv2.INTER_NEAREST),
                                 reliability=np.float32(report["reliability"]))
+            tmp.replace(npz_path)
             write_json(report_path, report)
         item.update(cache=str(npz_path.resolve()), registration=str(report_path.resolve()))
-        if method in XOFTR_METHODS and cfg.get("exports", {}).get("save_matching_pairs", True):
+        if uses_xoftr and cfg.get("exports", {}).get("save_matching_pairs", True):
             from .match_export import export_matches
-            destination = export_matches(cfg, item, signature, match_path, report_path,
-                                         corruption=rgb_corruption, severity=severity, force=force)
+            export_matches(cfg, item, signature, match_file(item), report_path,
+                           corruption=rgb_corruption, severity=severity, force=force)
             exported.append({"id": item["id"], "split": item["split"], "folder": item["id"]})
         prepared.append(item)
     if exported:
-        from .common import run_dir
-        write_json(run_dir(cfg) / "matching_pairs" / signature / "index.json",
-                   {"cache_signature": signature, "samples": exported,
+        write_json(Path(cfg["output_root"]) / "matching_pairs" / signature / "index.json",
+                   {"cache_signature": signature, "samples": exported, "method": method,
+                    "weights": cfg["registration"].get("weights", "pretrained"), "clahe": cfg["registration"]["clahe"],
                     "coordinate_system": "original RGB and thermal pixel coordinates",
                     "corruption": rgb_corruption, "severity": severity})
     write_json(cache / "manifest.json", prepared)
@@ -206,6 +264,19 @@ def prepare_cache(cfg, records, force=False, rgb_corruption="none", severity=0.0
                 "registration_config": cfg["registration"], "working_long_side": cfg["data"]["working_long_side"],
                 "corruption": rgb_corruption, "severity": severity})
     return prepared
+
+
+def registration_summary(prepared):
+    """Aggregate registration quality for one prepared set (all frames)."""
+    reports = [read_json(r["registration"]) for r in prepared]
+    disagreement = [r["reference_disagreement_px"] for r in reports if r.get("reference_disagreement_px") is not None]
+    own = [r for r in reports if r["accepted"] and not r.get("fallback")]
+    return {"frames": len(reports), "accepted": sum(r["accepted"] for r in reports),
+            "accepted_without_fallback": len(own), "fallback_to_supplied": sum(bool(r.get("fallback")) for r in reports),
+            "rejected_sync_gap": sum(r.get("reason") == "synchronization_gap" for r in reports),
+            "median_inliers": float(np.median([r["inliers"] for r in own])) if own and "inliers" in own[0] else None,
+            "median_disagreement_with_supplied_px": float(np.median(disagreement)) if disagreement else None,
+            "p90_disagreement_with_supplied_px": float(np.percentile(disagreement, 90)) if disagreement else None}
 
 
 def prepared_records(cfg):
