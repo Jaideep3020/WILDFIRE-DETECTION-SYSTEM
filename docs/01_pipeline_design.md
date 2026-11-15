@@ -27,11 +27,23 @@ Build a **robust, multimodal (visible RGB + thermal LWIR) system** that **segmen
 **Core idea.** Thermal shows *where it is hot* and largely sees through smoke, but its boundaries are blurry and it can't see smoke itself. RGB shows *what it looks like*: texture, smoke plumes, flame colour. RGB fails in smoke and at night. **A fusion model should learn, at every pixel, which modality to trust.**
 [S: thermal is the reliable hotspot signal with noisy boundaries, while RGB gives structure but degrades in smoke — arXiv 2512.12199. Thermal guides RGB for flames hidden by smoke — FlameFinder, arXiv 2404.06653]
 
-### Outputs
+### Scope: still images first, real time later
+
+| | **Phase A — this project (current scope)** | **Phase B — future work** |
+|---|---|---|
+| Input | **Still RGB–thermal image pairs**, one pair at a time | Video streams from a UAV or tower |
+| Registration | XoFTR run **on every pair**, offline; accuracy over speed | Calibrate once per flight or session and reuse, with drift monitoring |
+| Model | Accuracy-first fusion model; no latency budget | Distilled real-time student on Jetson / TensorRT |
+| Temporal cues | None; each pair is judged on its own | Tracking, flicker and plume motion, N-of-M frame alarms |
+| Main metrics | mIoU, IoU per class, F1, robustness by smoke level | All of these plus FPS, latency, power, time-to-detect |
+
+Everything below is written for **Phase A**. Items that only matter in Phase B are marked **[Future]**. **[D]**
+
+### Outputs (Phase A)
 
 1. **Pixel masks:** `flame`, `smoke`, `background`. Optional extras: `hotspot/smouldering`, `burnt`.
-2. **Instance boxes and tracks** for alerting.
-3. **A frame/clip-level alarm** with a confidence and a measure of how reliable each modality was.
+2. **Boxes** for fire and smoke instances.
+3. **An image-level fire / no-fire decision** with a confidence and a measure of how reliable each modality was.
 
 ---
 
@@ -40,9 +52,9 @@ Build a **robust, multimodal (visible RGB + thermal LWIR) system** that **segmen
 ```
 ┌────────────────────────┐   ┌───────────────────────────┐   ┌────────────────────────────────┐
 │ S1 Acquisition &       │   │ S2 Cross-modal REGISTRATION│   │ S3 FUSION + SEGMENTATION        │
-│ Calibration            │──▶│ (XoFTR-centred)            │──▶│ Two-stream encoder (RGB, T)     │
-│ • RGB + radiometric    │   │ • rig-prior homography     │   │ • residual deformable alignment │
-│   LWIR, HW time-sync   │   │ • XoFTR matches → MAGSAC   │   │ • reliability-gated fusion      │
+│ Calibration            │──▶│ (XoFTR-centred, per pair)  │──▶│ Two-stream encoder (RGB, T)     │
+│ • RGB + radiometric    │   │ • XoFTR matches → MAGSAC   │   │ • residual deformable alignment │
+│   LWIR, HW time-sync   │   │ • rig-prior fallback       │   │ • reliability-gated fusion      │
 │ • lens undistortion    │   │ • optional dense warp      │   │   (CMX-style rectification /    │
 │ • heated checkerboard  │   │ • alignment-confidence map │   │   Mamba / RSG gating)           │
 └────────────────────────┘   └───────────────────────────┘   │ • modality dropout in training  │
@@ -60,9 +72,9 @@ Build a **robust, multimodal (visible RGB + thermal LWIR) system** that **segmen
                          ┌───────────────────────────────────────────────────┐              │
                          │ S5 Post-processing                                 │◀────────────┘
                          │ • RGB-T consistency rules (glare / hot-rock reject)│
-                         │ • temporal tracking + mask smoothing (flicker)     │
-                         │ • cascade verifier on candidate alarms             │
-                         │ • geo-referencing (UAV pose)                       │
+                         │ • cascade verifier on candidate detections         │
+                         │ • [Future] temporal tracking + mask smoothing      │
+                         │ • [Future] geo-referencing (UAV pose)              │
                          └───────────────────────────────────────────────────┘
    OFFLINE ONLY: S0 data engine. XoFTR alignment → radiometric pseudo-labels → SAM 2 refinement → human QA
 ```
@@ -110,9 +122,9 @@ Build a **robust, multimodal (visible RGB + thermal LWIR) system** that **segmen
 |---|---|---|---|
 | R1 | **Dataset alignment.** XoFTR matches → MAGSAC++ homography (or dense warp) → warp thermal into the RGB frame | Offline (S0) | Pixel-level fusion and mask supervision need pixel-aligned pairs. FLAME 2 is only coarsely cropped to a similar field of view. **[S]** |
 | R2 | **Label transfer between modalities** | Offline (S0) | Thermal pseudo-labels (temperature) become RGB-frame masks and vice versa, which roughly doubles the useful labels |
-| R3 | **Per-flight rig refinement.** Aggregate matches over many frames into one robust homography per flight or altitude band | Pre-flight / start of mission | The rig is rigid, so there is no need to match every frame. That saves edge compute, and the smoke-free early frames give good matches |
-| R4 | **Drift / failure monitor.** Re-run occasionally; if the inlier count drops, fall back to the rig prior | Online, low rate | Dense smoke removes RGB texture, so matching *will* fail exactly when fire is present. Never depend on per-frame matching in smoke |
-| R5 | **Alignment-confidence map** (inlier density, reprojection error) as an extra input to fusion | Online | Lets the fusion gate trust thermal less where alignment is uncertain, for example at tree-top edges with parallax |
+| R3 | **Per-pair registration with a quality gate.** Run XoFTR on every pair; accept the homography only if the inlier count and reprojection error pass a threshold | Per image pair | With still images there is no speed limit, so per-pair matching (even dense warps) is affordable and handles small mount shifts between captures |
+| R4 | **Rig-prior fallback.** For pairs that fail the gate, often dense-smoke pairs, use a robust homography aggregated from the clear pairs taken with the same camera setup | Per image pair | Dense smoke removes RGB texture, so matching *will* fail exactly when fire is present. The fallback keeps those hard pairs usable instead of dropping them |
+| R5 | **Alignment-confidence map** (inlier density, reprojection error) as an extra input to fusion | Per image pair | Lets the fusion gate trust thermal less where alignment is uncertain, for example at tree-top edges with parallax |
 | R6 | **Supervision for a learned deformable-alignment module** inside the fusion network. XoFTR correspondences act as sparse targets or as initialisation | Training | A hybrid of explicit and implicit alignment: XoFTR gives the global warp, and the network learns the residual. This follows the BusReF pattern: coarse affine, then fine deformable, then fusion. **[S: arXiv 2401.00285]** |
 
 **Matchers to benchmark against XoFTR for R1/R3:**
@@ -129,7 +141,9 @@ Build a **robust, multimodal (visible RGB + thermal LWIR) system** that **segmen
 - **B-SR (2025).** Self-supervised bidirectional deformation fields with no registration ground truth. **[S: arXiv 2505.06920]**
 - **TPS-driven alignment-free RGB-T SOD (AAAI 2026).** **[S: arXiv 2512.21856]**
 
-**Design decision [D]:** use the **hybrid**. A rig prior plus a per-flight XoFTR homography gives the global alignment, and a learned deformable module in the fusion network corrects the residual. Prove it with the §5 ablation: none vs. homography vs. dense vs. learned-only vs. hybrid.
+**[Future]** For real-time video, replace per-pair matching with one robust homography per flight or altitude band, plus a low-rate drift monitor.
+
+**Design decision [D]:** use the **hybrid**. A per-pair XoFTR homography (or the rig-prior fallback) gives the global alignment, and a learned deformable module in the fusion network corrects the residual. Prove it with the §5 ablation: none vs. homography vs. dense vs. learned-only vs. hybrid.
 
 ### S3 — Fusion
 
@@ -175,7 +189,7 @@ Three fusion levels, each kept as a baseline or a part of the system:
   - Use **SAM 2** offline for labelling (S0).
   - Benchmark **SHIFNet**, which adapts SAM 2 to RGB-T with language guidance. Reported mIoU is 89.8 on PST900 and 59.2 on MFNet; the mapping of these numbers to the paper is unverified. **[S: arXiv 2503.02581]**
   - SHIFNet is a few-label option, not an on-board model.
-- **Edge model.** Distil the main model into a real-time student. **RoboFireFuseNet** (PIDNet-S + SwinV2-T, RGB-T flame + smoke segmentation, with annotations on FLAME 2) is the closest published template. **[S]**
+- **[Future] Edge model.** Distil the main model into a real-time student. **RoboFireFuseNet** (PIDNet-S + SwinV2-T, RGB-T flame + smoke segmentation, with annotations on FLAME 2) is the closest published template. **[S]**
 
 ### S5 — Post-processing, temporal reasoning, false-positive suppression
 
@@ -185,8 +199,8 @@ Three fusion levels, each kept as a baseline or a part of the system:
   - **Smoke in RGB with no thermal anomaly** → keep as a *smoke-only early warning*. The fire may be hidden or still smouldering.
 - **Cascade verifier.** Pass candidate alarms to a second-stage classifier. A YOLO11 + EfficientNetV2-B0 cascade was used against IR glare, headlights and streetlights. **[S: arXiv 2512.23594]**
 - **Hard negatives.** Hard-negative training is used by a real-time RGB-T UAV fire detector on Jetson Orin NX. **[S: Remote Sens. 18(12):1869]**
-- **Temporal reasoning.** Track boxes (ByteTrack-style) and smooth masks with an exponential moving average. Flame flicker and plume motion are cues; an alarm needs N of M frames. **[D]**
-- **Geo-referencing.** Use the UAV pose and a DEM to project masks to a fire-perimeter map. This is optional and comes after the research phase.
+- **[Future] Temporal reasoning.** Track boxes (ByteTrack-style) and smooth masks with an exponential moving average. Flame flicker and plume motion are cues; an alarm needs N of M frames. **[D]**
+- **[Future] Geo-referencing.** Use the UAV pose and a DEM to project masks to a fire-perimeter map. This is optional and comes after the research phase.
 
 ---
 
@@ -215,7 +229,8 @@ Three fusion levels, each kept as a baseline or a part of the system:
 - mIoU and per-class IoU (flame, smoke)
 - Dice / F1 and boundary F-score; small-fire recall split by object size
 - Detection mAP@50 and mAP@50:95
-- Alarm level: recall at a fixed false-positive rate, false alarms per flight-hour, and time-to-detect
+- Image level: fire / no-fire recall at a fixed false-positive rate, and false-positive rate on the confuser set
+- [Future] Video level: false alarms per flight-hour and time-to-detect
 
 **Robustness (the headline results)**
 - **Stratify every metric by condition:** clear / light smoke / dense smoke, day / night, small fires, confuser scenes.
@@ -225,8 +240,9 @@ Three fusion levels, each kept as a baseline or a part of the system:
 - Corner or reprojection error against manually clicked control points on FLAME 3 / own data
 - Inlier ratio and matching success rate as smoke density rises
 
-**Efficiency**
-- Parameters, GFLOPs, and FPS / latency / power on Jetson Orin (NX/AGX) under TensorRT
+**Efficiency (report, don't optimise yet)**
+- Parameters and GFLOPs for every model, so the Phase B choice is informed
+- [Future] FPS / latency / power on Jetson Orin (NX/AGX) under TensorRT
 
 **Key ablations [D]**
 1. Registration: none / rig prior / XoFTR homography / dense (RoMa-MatchAnything) / learned-only / **hybrid**
@@ -245,12 +261,12 @@ Three fusion levels, each kept as a baseline or a part of the system:
 
 ## 6. Risks & open problems
 
-1. **XoFTR fails in smoke.** RGB texture disappears exactly when the fire is present → depend on rig priors (R3/R4), never on per-frame matching.
-2. **XoFTR's domain and speed.** METU-VisTIR is urban, not wildland vegetation, and Jetson runtime is unknown → fine-tune on fire-domain pairs, run offline or per flight only.
+1. **XoFTR fails in smoke.** RGB texture disappears exactly when the fire is present → per-pair quality gate plus the rig-prior fallback (R3/R4); report how many pairs needed the fallback.
+2. **XoFTR's domain.** METU-VisTIR is urban, not wildland vegetation → fine-tune on fire-domain pairs. Speed is not a concern for still images; Jetson runtime matters only in Phase B.
 3. **Biased labels.** An 80 °C threshold misses smouldering fire and partly-hidden flames, and picks up hot surfaces → SAM 2 refinement + human QA + a separate `hotspot` class.
 4. **Thermal saturation and automatic gain control** near large fires; colourised JPG thermal is not physical → insist on radiometric data.
 5. **Parallax** at low altitude, where a homography is not enough → residual deformable module.
-6. **Edge deployment.** Two Mamba/transformer encoders are heavy → distil to a PIDNet-class student.
+6. **[Future] Edge deployment.** Two Mamba/transformer encoders are heavy → distil to a PIDNet-class student in Phase B.
 7. **Domain shift** across prescribed burns (Arizona: FLAME), boreal forest (Finland: FireMan), seasons and sensors → cross-dataset tests and domain randomisation.
 8. **Evidence gap in this research round.** Only the Sigma facts are **[V]**. Re-verify every **[S]** item, especially numbers, before writing them up. This needs arxiv.org allowed in the environment's network settings.
 
@@ -265,9 +281,16 @@ Three fusion levels, each kept as a baseline or a part of the system:
 | **P2 Data engine** | Pseudo-labels → SAM 2 → QA; condition-stratified splits including "fire behind smoke" | Pixel-labelled RGB-T flame+smoke set v1 |
 | **P3 Baselines** | RGB-only, thermal-only, early (TDFusion), mid (CMX, Sigma), late | Reproducible baseline table |
 | **P4 Proposed model** | Reliability-gated, alignment-aware fusion with modality dropout | Beats the best baseline in the dense-smoke stratum (H2) |
-| **P5 Robustness & false positives** | Consistency rules, cascade verifier, temporal reasoning | False alarms per hour target met on the confuser set |
-| **P6 Edge** | Distil to a real-time student; TensorRT on Jetson Orin | Target FPS (e.g. ≥15) at an acceptable IoU drop |
-| **P7 Field validation** | Own flights or controlled burns | End-to-end report |
+| **P5 Robustness & false positives** | Consistency rules, cascade verifier, sensor-failure tests | False-positive target met on the confuser set |
+| **P6 Still-image evaluation & write-up** | Cross-dataset tests, full ablations | Phase A paper / report |
+
+**Phase B — future work (real time)**
+
+| Phase | Goal | Exit criterion |
+|---|---|---|
+| **F1 Video & temporal** | Per-flight registration with drift monitor; tracking and N-of-M frame alarms | Lower false alarms per hour than single-image decisions |
+| **F2 Edge** | Distil to a real-time student; TensorRT on Jetson Orin | Target FPS (e.g. ≥15) at an acceptable IoU drop |
+| **F3 Field validation** | Own flights or controlled burns | End-to-end report |
 
 ---
 
