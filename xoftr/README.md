@@ -2,9 +2,11 @@
 
 ## v2: step-by-step ablation (start here)
 
-1. Upload `wildfire_colab_v2.zip` to `MyDrive/`. Put `weights_xoftr_640.ckpt` in `MyDrive/` too
-   (without it, the XoFTR registration step is skipped and everything else still runs).
-2. Open `RUN_IN_COLAB.ipynb` in Colab on an L4 GPU and run the cells in order.
+1. Open `xoftr/RUN_IN_COLAB.ipynb` in Colab (File > Open notebook > GitHub, or from Drive after cloning)
+   on an L4 GPU. Cell 1 clones this repository into `MyDrive/WILDFIRE-DETECTION-SYSTEM` (or pulls updates)
+   and runs from `MyDrive/WILDFIRE-DETECTION-SYSTEM/xoftr`. For a private repository, set `GITHUB_TOKEN` in cell 1.
+2. Put `weights_xoftr_640.ckpt` in `MyDrive/` or in `xoftr/weights/` (without it, the registration study and
+   step B are skipped and everything else still runs). `weights/` is not tracked by git.
 3. First run with `QUICK_TEST = True` (a few minutes), then set it to `False`.
 
 `ablate.py` runs the study and is safe to rerun after a disconnect. Order of work:
