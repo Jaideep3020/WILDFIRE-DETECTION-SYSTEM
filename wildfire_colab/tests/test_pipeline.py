@@ -1,0 +1,208 @@
+import copy
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+import torch
+from PIL import Image
+
+from wildfire.common import PROJECT, load_config, read_json, write_json
+from wildfire.dataset import read_mask, supplied_homography, load_cached
+from wildfire.metrics import confusion_matrix, summarize
+from wildfire.registration import estimate_homography, prepare_cache, XoFTRMatcher
+from wildfire.model import WildfireCMX, segmentation_loss
+from wildfire.inference import tile_starts, predict_tiled
+from wildfire.anomaly import anomaly_candidates
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    cfg = load_config(PROJECT / "config.json")
+    cfg.update(device="cpu", cache_root=str(tmp_path / "cache"), output_root=str(tmp_path / "runs"), run_name="smoke")
+    cfg["registration"]["method"] = "provided"
+    cfg["model"].update(pretrained=False, decoder_dim=32)
+    cfg["data"].update(crop_size=64, stride=48, num_workers=0, working_long_side=0, patches_per_image=1)
+    cfg["training"].update(epochs=1, batch_size=2, amp=False)
+    return cfg
+
+
+def make_records(tmp_path):
+    records = []
+    rng = np.random.default_rng(7)
+    for index, split in enumerate(["train", "train", "val", "test"]):
+        folder = tmp_path / f"sample{index}"
+        folder.mkdir()
+        rgb = rng.integers(0, 255, (64, 96, 3), dtype=np.uint8)
+        ir = cv2.resize(rgb, (48, 32))
+        label = np.full((64, 96), 3, np.uint8)
+        for class_id in range(5):
+            label[8:40, class_id*16:(class_id+1)*16] = class_id
+        Image.fromarray(rgb).save(folder / "rgb.png")
+        Image.fromarray(ir).save(folder / "ir.png")
+        (folder / "mask.txt").write_bytes((label + 49).tobytes())
+        write_json(folder / "homography.json", {"subsets": [{"frame_start": "f00300.png", "frame_end": "f00600.png",
+                   "matrix": [[2, 0, 0], [0, 2, 0], [0, 0, 1]]}]})
+        records.append({"id": f"sample{index}", "frame": "f00300", "split": split, "unit": "Canopy", "clip": f"clip{index}",
+            "rgb": str(folder / "rgb.png"), "ir": str(folder / "ir.png"), "mask": str(folder / "mask.txt"),
+            "homography": str(folder / "homography.json"), "width": 96, "height": 64, "ir_width": 48, "ir_height": 32,
+            "sync_gap_s": 0.03, "class_counts": np.bincount(label.ravel(), minlength=5).tolist()})
+    return records
+
+
+def test_mask_keeps_unknown_and_rejects_bad_labels(tmp_path):
+    p = tmp_path / "mask.txt"
+    p.write_text("123451\n")
+    assert read_mask(p, 2, 3).tolist() == [[0, 1, 2], [3, 4, 0]]
+    p.write_text("123450")
+    with pytest.raises(ValueError):
+        read_mask(p, 2, 3)
+
+
+def test_homography_direction_and_range(tmp_path, cfg):
+    record = make_records(tmp_path)[0]
+    H = supplied_homography(record["homography"], "f00300")
+    assert H[0, 0] == 2
+    with pytest.raises(ValueError):
+        supplied_homography(record["homography"], "f00900")
+    xx, yy = np.meshgrid(np.linspace(2, 45, 6), np.linspace(2, 29, 5))
+    ir = np.float32(np.stack([xx.ravel(), yy.ravel()], axis=-1))
+    rgb = 2 * ir
+    estimate, report = estimate_homography(rgb, ir, (64, 96, 3), (32, 48, 3), cfg["registration"])
+    assert report["accepted"]
+    assert np.allclose(estimate, H, atol=1e-3)
+
+
+def test_metrics_score_unknown():
+    target = np.array([0, 1, 2, 3, 4])
+    result = summarize(confusion_matrix(target, target))
+    assert result["mIoU"] == result["macro_F1"] == 1
+    wrong = summarize(confusion_matrix(target, np.zeros(5, int)))
+    assert wrong["per_class"]["unknown"]["IoU"] == 0
+
+
+def test_tiling_covers_edges():
+    assert tile_starts(65, 64, 48) == [0, 1]
+    assert tile_starts(32, 64, 48) == [0]
+
+
+def test_no_thermal_leakage_when_invalid(cfg):
+    torch.set_num_threads(2)
+    model = WildfireCMX(cfg).eval()
+    rgb = torch.rand(1, 3, 64, 64)
+    valid = torch.zeros(1, 1, 64, 64)
+    with torch.no_grad():
+        a = model(rgb, torch.zeros_like(rgb), valid, torch.ones(1))
+        b = model(rgb, torch.randn_like(rgb) * 100, valid, torch.ones(1))
+    assert a.shape == (1, 5, 64, 64)
+    assert torch.allclose(a, b, atol=1e-6)
+
+
+def test_anomaly_rejects_colour_palette(cfg):
+    options = dict(cfg["anomaly"], enabled=True, representation="verified_grayscale")
+    image = np.zeros((64, 64, 3), np.uint8)
+    image[:, :, 0] = 255
+    candidate, report = anomaly_candidates(image, options)
+    assert candidate is None and not report["available"]
+
+
+def test_training_evaluation_and_exports(tmp_path, cfg):
+    from wildfire.train import train
+    from wildfire.evaluate import evaluate, calibrate
+    torch.set_num_threads(2)
+    records = prepare_cache(cfg, make_records(tmp_path))
+    checkpoint = train(cfg, records)
+    assert checkpoint.exists()
+    # Epoch-boundary resume must load model, optimizer and RNG without restarting training.
+    assert train(cfg, records, resume=True) == checkpoint
+    calibrate(cfg, records)
+    result = evaluate(cfg, records)
+    metrics = read_json(result / "metrics.json")
+    assert metrics["frames"] == 1
+    assert metrics["full_rgb"]["per_class"]["unknown"]["support_pixels"] > 0
+    mask = np.asarray(Image.open(result / "predictions" / "sample3" / "labels.png"))
+    assert mask.shape == (64, 96) and mask.min() >= 1 and mask.max() <= 5
+    assert (result / "confusion_matrix.png").exists()
+    assert (result / "predictions" / "sample3" / "regions.json").exists()
+
+
+def test_xoftr_real_checkpoint_forward(cfg):
+    if not Path(cfg["registration"]["checkpoint"]).is_file():
+        pytest.skip("XoFTR checkpoint not bundled")
+    torch.set_num_threads(2)
+    cfg["registration"].update(method="xoftr", resize=128)
+    matcher = XoFTRMatcher(cfg)
+    rng = np.random.default_rng(123)
+    image = rng.integers(0, 255, (96, 128, 3), dtype=np.uint8)
+    rgb_points, ir_points, confidence = matcher(image, image)
+    assert rgb_points.shape == ir_points.shape
+    assert len(rgb_points) == len(confidence)
+    assert rgb_points.shape[1] == 2
+    assert torch.is_grad_enabled()  # Matching must not disable subsequent training.
+
+
+@pytest.mark.parametrize("mode", ["cmx", "rgb", "thermal", "early"])
+def test_baseline_forward_modes(cfg, mode):
+    cfg["model"]["name"] = mode
+    model = WildfireCMX(cfg).eval()
+    with torch.no_grad():
+        output = model(torch.rand(1, 3, 64, 64), torch.rand(1, 3, 64, 64),
+                       torch.ones(1, 1, 64, 64), torch.ones(1))
+    assert output.shape == (1, 5, 64, 64) and torch.isfinite(output).all()
+
+
+def test_bad_sync_disables_thermal_without_dropping_sample(tmp_path, cfg):
+    records = make_records(tmp_path)
+    records[0]["sync_gap_s"] = 0.8
+    prepared = prepare_cache(cfg, records)
+    assert len(prepared) == len(records)
+    d = load_cached(prepared[0])
+    assert d["valid"].sum() == 0 and d["reliability"] == 0
+
+
+def test_notebook_python_cells_compile():
+    notebook = read_json(PROJECT / "RUN_IN_COLAB.ipynb")
+    for i, cell in enumerate(notebook["cells"]):
+        if cell["cell_type"] == "code":
+            compile("".join(cell["source"]), f"notebook_cell_{i}", "exec")
+
+
+@pytest.mark.parametrize("count", [0, 3])
+def test_matching_pairs_export(tmp_path, cfg, count):
+    from wildfire.match_export import export_matches
+    record = make_records(tmp_path)[0]
+    path = tmp_path / "matches.npz"
+    points = np.float32([[5, 5], [10, 10], [15, 15]])[:count]
+    np.savez_compressed(path, rgb=points*2, ir=points, confidence=np.ones(count))
+    report = tmp_path / "report.json"
+    write_json(report, {"matrix": [[2,0,0],[0,2,0],[0,0,1]], "accepted": bool(count), "reliability": float(bool(count))})
+    destination = export_matches(cfg, record, "test_signature", path, report)
+    assert (destination / "matches.jpg").is_file()
+    assert len((destination / "matches.csv").read_text().splitlines()) == count + 1
+    assert read_json(destination / "registration.json")["split"] == record["split"]
+    assert export_matches(cfg, record, "test_signature", path, report) == destination
+
+
+def test_ablation_runner_end_to_end(tmp_path, cfg, monkeypatch):
+    import ablate
+    from wildfire.registration import prepare_cache
+    records = make_records(tmp_path)
+    monkeypatch.setattr(ablate, "prepare", lambda c: prepare_cache(c, records))
+    monkeypatch.setattr(ablate, "ROBUSTNESS", [("smoke", 0.5), ("thermal_off", 1.0)])
+    monkeypatch.setattr(ablate, "STEPS", {"A": ("fusion", [{"model.name": "rgb"}, {"model.name": "cmx_gated"}]),
+                                          "C": ("thermal_preprocessing", [{"data.thermal_repr": "gray_clahe"}])})
+    config = tmp_path / "cfg.json"
+    write_json(config, cfg)
+    monkeypatch.setattr("sys.argv", ["ablate.py", "--config", str(config), "--steps", "A,C",
+                                     "--split", "canopy", "--final-splits", "canopy"])
+    torch.set_num_threads(2)
+    ablate.main()
+    ablate.main()  # second call must resume/skip without error
+    root = Path(cfg["output_root"])
+    assert not (root / "ablation_errors.csv").exists(), (root / "ablation_errors.csv").read_text()
+    assert len((root / "ablation_summary.csv").read_text().splitlines()) >= 3
+    assert len((root / "robustness_summary.csv").read_text().splitlines()) == 4
+    decisions = read_json(root / "ablation_decisions.json")
+    final = root / decisions["final_runs"][0] / "evaluation" / "test" / "predictions"
+    assert any(final.glob("*/labels.png")) and (root / "FINAL_RESULTS.md").exists()

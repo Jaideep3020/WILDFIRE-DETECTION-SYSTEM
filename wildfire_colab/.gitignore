@@ -1,0 +1,11 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+weights/*.pth
+weights/*.ckpt
+environment.freeze.txt
+environment.json
+local_config.json
+outputs/
+cache/
+Data/
