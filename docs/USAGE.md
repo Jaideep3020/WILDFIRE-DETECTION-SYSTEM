@@ -55,6 +55,7 @@ mIoU; `--stage evaluate` scores the trained variants on the test site; `all` doe
 | `steps/15_final_runs.py` | `--split`, `--stage`, `--ablation-split` | winner and baseline run folders with `evaluation/test/predictions/<image>/{labels.png,colour.png,overlay.jpg,uncertainty.png,regions.json}`; `ablation_state.json["final"]` |
 | `steps/16_final_robustness.py` | `--split`, `--ablation-split` | robustness runs; `robustness_summary.csv` |
 | `steps/17_report.py` | none | `ablation_summary.csv`, `robustness_summary.csv`, `FINAL_RESULTS.md` |
+| `steps/18_export_results.py` | `--out`, `--max-file-mb` (default 5), `--examples N` (default 0), `--dry-run` | copies only values (CSV/JSON/MD/text, including `ABLATION_REPORT.md`) into `<repo>/published_results/<results folder>/` plus `_export_info.json`; never images, masks, checkpoints or matches |
 | `status.py` | `--config` | table of step status, artifact counts, next command |
 | `run_all.py` | `--config`, `--quick`, `--from N` | runs steps 1-17 in order, stops at the first failure |
 | `run.py` | legacy single-run entry point (`download`, `audit`, `prepare`, `train`, `calibrate`, `evaluate`, `robustness`, `all`) | superseded by the step scripts |

@@ -3,7 +3,8 @@
   python steps/17_report.py
 
 Rebuilds ablation_summary.csv (with differences from the baseline) and robustness_summary.csv from all
-finished runs on Drive, writes FINAL_RESULTS.md, and prints the tables. Safe to run at any time.
+finished runs on Drive, writes FINAL_RESULTS.md (short summary) and ABLATION_REPORT.md (explains the baseline, every
+ablation step, how each variant differs, and the measured numbers), and prints the file status. Safe to run at any time.
 """
 import sys
 from pathlib import Path
@@ -22,11 +23,12 @@ def main():
         rows = study.collect_summary(root)
         robust = study.collect_robustness(root)
         study.write_report(root, state)
+        report = study.write_ablation_report(root, state)
         t.item("tables", "done", f"{len(rows)} runs, {len(robust)} robustness rows")
     for name in ("registration_summary.csv", "ablation_summary.csv", "robustness_summary.csv", "ablation_errors.csv"):
         path = root / name
         print(f"\n=== {name}: {'present' if path.exists() else 'not created yet'}")
-    print(f"\nReport: {root / 'FINAL_RESULTS.md'}")
+    print(f"\nReports: {root / 'FINAL_RESULTS.md'} and {root / 'ABLATION_REPORT.md'}")
 
 
 if __name__ == "__main__":

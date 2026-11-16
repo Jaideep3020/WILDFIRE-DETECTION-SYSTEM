@@ -456,6 +456,8 @@ class State:
         for variant in variants:
             overrides = {**origin["overrides"], **variant}
             candidate = self.consider(overrides, stage=stage, save_predictions=save_predictions)
+            if any(c["run_name"] == candidate["run_name"] for c in candidates):
+                continue   # a variant identical to an earlier one (e.g. rgb + MiT-B0 is the baseline): listed once
             candidates.append(candidate)
             if tracker:
                 tracker.item(candidate["run_name"], "done" if candidate["val_mIoU"] is not None else "failed",
@@ -469,3 +471,263 @@ class State:
         self.save()
         print(f"\n>>> Step {key} winner: {step['winner']}; overall best so far: "
               f"{self.data['best']['name']} ({self.data['best']['score']})")
+
+
+# ----------------------------------------------------------------------------- explanatory ablation report
+MODEL_DESCRIPTION = {
+    "rgb": "RGB image only (the thermal image is ignored)",
+    "thermal": "aligned thermal image only (RGB ignored)",
+    "early": "early fusion: RGB, thermal and the valid mask stacked as 7 input channels into one encoder",
+    "cmx": "CMX fusion: two encoders (RGB and thermal) with CMX feature rectification and cross-attention fusion at every stage",
+    "cmx_gated": "gated CMX: as CMX, with the thermal branch scaled by the valid mask and the alignment reliability, so it falls back to RGB where thermal is invalid",
+}
+REGISTRATION_DESCRIPTION = {
+    "provided": "the dataset's own hand-fitted homography",
+    "rgb": "no thermal at all",
+    "xoftr": "per-image XoFTR homography; thermal switched off for an image whose fit is rejected",
+    "xoftr_fallback": "per-image XoFTR homography; a rejected fit falls back to the dataset's homography",
+    "xoftr_pooled": "one XoFTR homography per dataset frame range (fitted to the matches of all its frames); falls back to the dataset's homography if rejected",
+}
+STEP_TEXT = {
+    "baseline": ("Baseline", "The reference every other run is compared with.", None),
+    "fusion": ("Ablation A: fusion model x encoder",
+               "Varies HOW the thermal image enters the network and the size of the encoder. Alignment is held fixed to the dataset's "
+               "homography, so differences come from fusion, not from alignment.", "baseline"),
+    "registration": ("Ablation B: alignment variant",
+                     "Varies HOW the thermal-to-RGB homography is obtained, using the best model that uses thermal from step A. "
+                     "The reference alignment is the dataset's homography.", "fusion"),
+    "preprocessing": ("Ablation C: thermal pre-processing",
+                      "Varies the representation of the thermal image fed to the network: the colourised image as given, or "
+                      "[grayscale, CLAHE-enhanced grayscale, gradient magnitude].", "registration"),
+    "regularization": ("Ablation D: training regularisation",
+                       "Varies two augmentations: random thermal dropout (default 0.15) and random RGB corruption (default 0.25).",
+                       "preprocessing"),
+}
+
+
+def describe_change(overrides, reference, base):
+    """Plain-language list of what differs between a run's overrides and a reference's (defaults from the config)."""
+    parts = []
+    for key in sorted(set(overrides) | set(reference)):
+        new = overrides.get(key, get(base, key))
+        old = reference.get(key, get(base, key))
+        if new == old:
+            continue
+        if key == "model.name":
+            parts.append(MODEL_DESCRIPTION.get(new, str(new)))
+        elif key == "model.backbone":
+            parts.append({"mit_b2": "MiT-B2 encoder (larger than MiT-B0)", "mit_b0": "MiT-B0 encoder"}.get(new, str(new)))
+        elif key == "registration.method":
+            parts.append("alignment: " + REGISTRATION_DESCRIPTION.get(new, str(new)))
+        elif key == "registration.weights":
+            parts.append("fine-tuned XoFTR weights" if new == "finetuned" else "pretrained XoFTR weights")
+        elif key == "registration.clahe":
+            parts.append("CLAHE contrast enhancement before matching" if new else "no CLAHE before matching")
+        elif key == "data.thermal_repr":
+            parts.append("thermal as [grayscale, CLAHE, gradient]" if new == "gray_clahe" else "thermal as given (colour)")
+        elif key == "training.thermal_dropout":
+            parts.append(f"thermal dropout {new} (was {old})")
+        elif key == "training.rgb_corruption_probability":
+            parts.append(f"RGB corruption probability {new} (was {old})")
+        elif key == "training.batch_size":
+            parts.append(f"batch size {new} (was {old}; smaller to fit the larger encoder)")
+        else:
+            parts.append(f"{key} = {new}")
+    return "; ".join(parts) if parts else "same as the reference"
+
+
+def _fmt(value, digits=4):
+    if value in (None, ""):
+        return "n/a"
+    try:
+        return f"{float(value):.{digits}f}"
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _delta(value, reference):
+    if value in (None, "", "None") or reference in (None, "", "None"):
+        return "n/a"
+    return f"{float(value) - float(reference):+.4f}"
+
+
+def _read_csv_rows(path):
+    if not Path(path).exists():
+        return []
+    with Path(path).open(newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def write_ablation_report(root, state):
+    """ABLATION_REPORT.md: explains the baseline, every ablation step, how each variant differs, with the measured numbers."""
+    root = Path(root)
+    rows = {r["run_name"]: r for r in collect_summary(root)}
+    split = state.data.get("split", "graminoid")
+    base = state.base
+    steps = state.data.get("steps", {})
+    L = ["# Ablation study report", "",
+         "Generated by `steps/17_report.py` from the results in this folder. All numbers are measured values from `ablation_summary.csv`, "
+         "`ablation_state.json`, `registration_summary.csv` and `robustness_summary.csv`; the explanations describe what each variant changes "
+         "in the code. Differences are from **single runs (one seed each)**; small differences may be noise, and nothing here is a "
+         "significance test.", "",
+         "## 1. The baseline", "",
+         "**Baseline = RGB-only, MiT-B0 encoder, SegFormer decoder** (`model.name = rgb`, `model.backbone = mit_b0`; run folder "
+         f"`{split}_rgb_provided_b0_color`).", "",
+         "- It sees **only the RGB image**. The thermal image, its alignment and the thermal pre-processing have no effect on it (the word "
+         "`provided` in its name is just the default alignment setting and is ignored).",
+         "- It is trained **exactly like every other variant**: same loss (class-weighted cross-entropy + 0.5 x Dice), optimiser (AdamW), "
+         "schedule, crops, augmentation, early stopping, data splits and evaluation protocol. Only the factor named in each ablation step changes.",
+         "- Why this baseline: it answers *what does RGB alone achieve on a burn site it has not seen?* Every claimed benefit of thermal, fusion or "
+         "better alignment is therefore measured as a difference (**delta**) from this run, on the same site, with the same metric.",
+         "- Smallest encoder (MiT-B0). Larger encoders and fusion are tested in ablation A, so a gain can be attributed to the factor changed.", ""]
+    base_rows = [(n, r) for n, r in rows.items() if r.get("is_baseline") in ("True", True)]
+    if base_rows:
+        L += ["Measured baseline scores:", "", "| run | split | val mIoU | test mIoU | test macro-F1 | Active IoU | Smoldering IoU |", "|---|---|---|---|---|---|---|"]
+        for name, r in base_rows:
+            L.append(f"| {name} | {r['split']} | {_fmt(r['best_val_mIoU'])} | {_fmt(r['test_mIoU'])} | {_fmt(r['test_macro_F1'])} | "
+                     f"{_fmt(r['test_IoU_active'])} | {_fmt(r['test_IoU_smoldering'])} |")
+        L.append("")
+    else:
+        L += ["*The baseline has not been evaluated on the test site yet.*", ""]
+    L += ["## 2. How to read the tables", "",
+          "- **val mIoU** is used to choose winners; **test mIoU** is reported but never used for choices.",
+          "- **Δ val vs origin** = this variant's validation mIoU minus that of the setting the step varied around (its *origin*).",
+          "- **Δ test vs baseline** = test mIoU minus the baseline's test mIoU for the same site.",
+          "- **Active IoU / Smoldering IoU** are the key fire classes (Active covers under 4% of pixels, so mIoU alone can hide failures on fire).", ""]
+
+    n = 2
+    for key in ("baseline", "fusion", "registration", "preprocessing", "regularization"):
+        title, text, _ = STEP_TEXT[key]
+        step = steps.get(key)
+        n += 1
+        L += [f"## {n}. {title}", "", text, ""]
+        if not step:
+            L += ["*Not run yet.*", ""]
+            continue
+        origin = step.get("origin", {"overrides": {}, "name": None, "score": None})
+        if key != "baseline":
+            L += [f"**Varied around:** `{origin.get('name')}` (validation mIoU {_fmt(origin.get('score'))}); each variant below changes the "
+                  "listed factor(s) relative to it.", ""]
+        L += ["| what differs from the origin | run | val mIoU | Δ val vs origin | test mIoU | Δ test vs baseline | Active IoU | Smoldering IoU | chosen |",
+              "|---|---|---|---|---|---|---|---|---|"]
+        for c in step.get("candidates", []):
+            r = rows.get(c["run_name"], {})
+            diff = "(the origin itself)" if c["run_name"] == origin.get("name") else describe_change(c["overrides"], origin.get("overrides", {}), base)
+            if key == "baseline":
+                diff = MODEL_DESCRIPTION["rgb"] + "; MiT-B0 encoder"
+            L.append(f"| {diff} | `{c['run_name']}` | {_fmt(c['val_mIoU'])} | "
+                     f"{_delta(c['val_mIoU'], origin.get('score')) if key != 'baseline' else 'n/a'} | {_fmt(r.get('test_mIoU'))} | "
+                     f"{_delta(r.get('delta_test_mIoU_vs_baseline'), 0)} | "
+                     f"{_fmt(r.get('test_IoU_active'))} | {_fmt(r.get('test_IoU_smoldering'))} | {'**yes**' if c['run_name'] == step.get('winner') else ''} |")
+        winner = step.get("winner")
+        if winner and key != "baseline":
+            gain = next((c["val_mIoU"] for c in step["candidates"] if c["run_name"] == winner), None)
+            L += ["", f"**Winner (best validation mIoU):** `{winner}`"
+                      + (f", {_delta(gain, origin.get('score'))} validation mIoU relative to the origin." if gain is not None else ".")
+                      + " Candidates that failed or were skipped show `n/a` (see `ablation_errors.csv`)."]
+        L.append("")
+
+    # registration quality study
+    reg_rows = _read_csv_rows(root / "registration_summary.csv")
+    n += 1
+    L += [f"## {n}. Alignment quality (registration study)", "",
+          "Measured in step 4, before any segmentation model: how each alignment variant behaves on every image. "
+          "**Disagreement is not ground-truth error**: the dataset's homographies are themselves approximate, so it only measures "
+          "how far a XoFTR homography is from the dataset's. A segmentation gain (ablation B) is the stronger evidence.", ""]
+    if reg_rows:
+        L += ["| split | method | XoFTR weights | CLAHE | frames | accepted | fallback to dataset | median disagreement (px) | 90th percentile (px) |",
+              "|---|---|---|---|---|---|---|---|---|"]
+        for r in reg_rows:
+            L.append(f"| {r['split']} | {r['method']} | {r['weights']} | {r['clahe']} | {r['frames']} | {r['accepted']} | "
+                     f"{r['fallback_to_supplied']} | {_fmt(r['median_disagreement_with_supplied_px'], 2)} | {_fmt(r['p90_disagreement_with_supplied_px'], 2)} |")
+    else:
+        L.append("*No registration table yet (run step 4).*")
+    L.append("")
+
+    # final comparison
+    final = state.data.get("final", {})
+    n += 1
+    L += [f"## {n}. Final models versus the baseline", "",
+          f"Final setting (winner of the ablation steps): `{final.get('overrides', state.data.get('best', {}).get('overrides'))}`.", ""]
+    names = list(dict.fromkeys(final.get("baseline_runs", []) + final.get("final_runs", [])))
+    if names:
+        L += ["| run | split | role | val mIoU | test mIoU | Δ test vs baseline | Active IoU | Smoldering IoU |", "|---|---|---|---|---|---|---|---|"]
+        for name in names:
+            r = rows.get(name)
+            if not r:
+                continue
+            role = "baseline" if name in final.get("baseline_runs", []) else "final"
+            L.append(f"| `{name}` | {r['split']} | {role} | {_fmt(r['best_val_mIoU'])} | {_fmt(r['test_mIoU'])} | "
+                     f"{_fmt(r.get('delta_test_mIoU_vs_baseline'))} | {_fmt(r['test_IoU_active'])} | {_fmt(r['test_IoU_smoldering'])} |")
+    else:
+        L.append("*Final runs not done yet (step 15).*")
+    L.append("")
+
+    # robustness
+    rob = _read_csv_rows(root / "robustness_summary.csv")
+    n += 1
+    L += [f"## {n}. Robustness", "",
+          "The test site is re-scored with synthetic fog, smoke, darkness or blur applied to the RGB image, and with thermal switched off. "
+          "Alignment is fixed and labels are unchanged. These are stress tests, **not** evidence about real smoke. "
+          "**Δ vs clean** compares each row with the same run's clean test mIoU.", ""]
+    clean = {name: rows[name]["test_mIoU"] for name in rows}
+    if rob:
+        L += ["| run | corruption | level | test mIoU | Δ vs clean | Active IoU |", "|---|---|---|---|---|---|"]
+        for r in rob:
+            L.append(f"| `{r['run_name']}` | {r['corruption']} | {r['severity']} | {_fmt(r['test_mIoU'])} | "
+                     f"{_delta(r['test_mIoU'], clean.get(r['run_name']))} | {_fmt(r['test_IoU_active'])} |")
+    else:
+        L.append("*No robustness results yet (step 16).*")
+    L += ["", "## Notes", "",
+          "- One seed per experiment; with 951 labelled images and a held-out-site test, run-to-run variation can exceed small differences.",
+          "- Variants are compared on one factor at a time, around the best setting found so far, so the ablation is sequential, not a full grid.",
+          "- Model and variant definitions: `xoftr/wildfire/model.py`, `xoftr/wildfire/study.py`; hyperparameters: `docs/HYPERPARAMETERS.md`.", ""]
+    text = "\n".join(L)
+    retry_io(lambda: (root / "ABLATION_REPORT.md").write_text(text, encoding="utf-8"))
+    return root / "ABLATION_REPORT.md"
+
+
+# ----------------------------------------------------------------------------- the single README results table
+RESULTS_START, RESULTS_END = "<!-- RESULTS:START -->", "<!-- RESULTS:END -->"
+
+
+def results_table_markdown(root):
+    """ONE table: the final model and the baseline on every evaluated split. None if the final runs are not done."""
+    root = Path(root)
+    state_path = root / "ablation_state.json"
+    if not state_path.exists():
+        return None
+    final = read_json(state_path).get("final") or {}
+    rows = {r["run_name"]: r for r in collect_summary(root)}
+    baseline_names = set(final.get("baseline_runs", []))
+    names = [n for n in dict.fromkeys(final.get("baseline_runs", []) + final.get("final_runs", [])) if n in rows]
+    if not names:
+        return None
+    names.sort(key=lambda n: (rows[n]["split"], n not in baseline_names))
+    lines = ["| Run | Split | Role | Model | Encoder | Alignment | Val mIoU | Test mIoU | Test macro-F1 | Active IoU | Smoldering IoU | Δ test mIoU vs baseline |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for name in names:
+        r = rows[name]
+        alignment = r["registration"] + (f" ({r['xoftr_weights']})" if str(r["registration"]).startswith("xoftr") else "")
+        if r["model"] == "rgb":
+            alignment = "none (RGB-only)"
+        lines.append(f"| `{name}` | {r['split']} | {'baseline' if name in baseline_names else 'final'} | {r['model']} | "
+                     f"{str(r['backbone']).replace('mit_', 'MiT-').upper().replace('MIT-', 'MiT-')} | {alignment} | "
+                     f"{_fmt(r['best_val_mIoU'])} | {_fmt(r['test_mIoU'])} | {_fmt(r['test_macro_F1'])} | "
+                     f"{_fmt(r['test_IoU_active'])} | {_fmt(r['test_IoU_smoldering'])} | {_delta(r.get('delta_test_mIoU_vs_baseline'), 0)} |")
+    return "\n".join(lines)
+
+
+def update_readme_results(readme_path, table, source_note):
+    """Replace the content between the RESULTS markers in the README. Returns True if updated."""
+    path = Path(readme_path)
+    if table is None or not path.is_file():
+        return False
+    text = path.read_text(encoding="utf-8")
+    if RESULTS_START not in text or RESULTS_END not in text:
+        return False
+    head, rest = text.split(RESULTS_START, 1)
+    _, tail = rest.split(RESULTS_END, 1)
+    block = f"{RESULTS_START}\n{table}\n\n{source_note}\n{RESULTS_END}"
+    path.write_text(head + block + tail, encoding="utf-8")
+    return True
