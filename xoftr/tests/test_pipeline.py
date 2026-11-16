@@ -162,10 +162,19 @@ def test_bad_sync_disables_thermal_without_dropping_sample(tmp_path, cfg):
 
 
 def test_notebook_python_cells_compile():
-    notebook = read_json(PROJECT / "RUN_IN_COLAB.ipynb")
+    notebook = read_json(PROJECT / "xoftr_pipeline.ipynb")
+    scripts = 0
     for i, cell in enumerate(notebook["cells"]):
-        if cell["cell_type"] == "code":
-            compile("".join(cell["source"]), f"notebook_cell_{i}", "exec")
+        if cell["cell_type"] != "code":
+            continue
+        lines = cell["source"]
+        for line in lines:   # every `!python steps/...` command must name a script that exists
+            if line.lstrip().startswith("!python "):
+                target = line.split()[1]
+                assert (PROJECT / target).is_file(), f"cell {i}: {target} does not exist"
+                scripts += 1
+        compile("".join(l for l in lines if not l.lstrip().startswith(("!", "%"))), f"notebook_cell_{i}", "exec")
+    assert scripts >= 15
 
 
 @pytest.mark.parametrize("count", [0, 3])
@@ -217,7 +226,19 @@ def test_make_config_writes_valid_settings(tmp_path, capsys):
     run_script("steps/00_make_config.py", "--workspace", str(tmp_path / "ws"), "--quick", "--out", str(out))
     cfg = load_config(out)
     assert cfg["training"]["epochs"] == 1 and cfg["output_root"].endswith("results_quicktest")
-    assert cfg["drive_data_root"].endswith("HotSightDataset")
+    assert cfg["data_root"].endswith("HotSightDataset") and cfg["drive_data_root"] == ""   # read from Drive in place
+    local = tmp_path / "local.json"
+    run_script("steps/00_make_config.py", "--workspace", str(tmp_path / "ws"), "--data-mode", "local", "--out", str(local))
+    assert load_config(local)["data_root"] == "/content/HotSight"
+
+
+def test_audit_is_restored_from_drive_after_reset(tmp_path, cfg):
+    from wildfire import study
+    records = make_records(tmp_path)
+    write_json(Path(cfg["output_root"]) / "manifests" / "manifest_canopy.json", records)   # saved by step 1
+    cfg["split"] = "canopy"
+    study.ensure_manifest(cfg)   # local cache is empty: must restore, not fail
+    assert (Path(cfg["cache_root"]) / "manifest_canopy.json").exists()
 
 
 def test_step_scripts_run_in_order(tmp_path, cfg, monkeypatch, capsys):

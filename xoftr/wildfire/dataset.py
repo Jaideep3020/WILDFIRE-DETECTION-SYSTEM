@@ -18,6 +18,9 @@ from .common import digest, file_sha, read_json, write_json
 
 def download_dataset(cfg):
     root = Path(cfg["data_root"])
+    if (root / "Data" / "samples.csv").exists():
+        print(f"Using dataset in place at {root} (no copy, no download)")
+        return
     marker = root / ".local_copy_complete"
     if marker.exists():
         print(f"Dataset already present at {root}")
@@ -39,9 +42,6 @@ def download_dataset(cfg):
             shutil.copyfile(path, target)
         marker.write_text("copied from " + str(source), encoding="utf-8")
         print(f"Copied {len(files)} files from {source} to {root}")
-        return
-    if (root / "Data" / "samples.csv").exists() and (root / "download_provenance.json").exists():
-        print(f"Dataset already present at {root}")
         return
     from huggingface_hub import HfApi, snapshot_download
     previous = root / "download_provenance.json"
@@ -148,11 +148,16 @@ def build_manifest(cfg):
     if any((r["unit"] == heldout) != (r["split"] == "test") for r in records):
         raise ValueError("Burn-held-out split leakage detected")
     cache = Path(cfg["cache_root"])
+    audit = {"counts": dict(counts), "frames": len(records),
+             "recovered_ir": sum(r["recovered_ir"] for r in records),
+             "image_sizes": dict(Counter(f"{r['width']}x{r['height']}" for r in records)),
+             "class_counts": np.sum([r["class_counts"] for r in records], axis=0).tolist()}
     write_json(cache / f"manifest_{cfg['split']}.json", records)
-    write_json(cache / f"audit_{cfg['split']}.json", {"counts": dict(counts), "frames": len(records),
-        "recovered_ir": sum(r["recovered_ir"] for r in records),
-        "image_sizes": dict(Counter(f"{r['width']}x{r['height']}" for r in records)),
-        "class_counts": np.sum([r["class_counts"] for r in records], axis=0).tolist()})
+    write_json(cache / f"audit_{cfg['split']}.json", audit)
+    # Persist the audit on Drive too, so a Colab reset does not require re-auditing 12 GB.
+    drive = Path(cfg["output_root"]) / "manifests"
+    write_json(drive / f"manifest_{cfg['split']}.json", records)
+    write_json(drive / f"audit_{cfg['split']}.json", audit)
     return records
 
 

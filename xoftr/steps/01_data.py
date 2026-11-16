@@ -1,10 +1,13 @@
-"""STEP 1 - copy HotSight from Drive to the Colab disk and audit every pair.
+"""STEP 1 - audit HotSight (read directly from Drive by default) and save the audit to Drive.
 
   python steps/01_data.py --split both
 
 Checks the official split counts, mask format, recovered thermal frames and homography ranges, and
 checks that no burn site leaks between train and test. Writes the audited manifest to the local cache.
-Run this again after every Colab runtime reset (the local disk is erased; the copy takes ~45 min).
+With the default Drive mode nothing is copied; the audit (reads every file once) is saved under
+<results>/manifests/ and restored automatically after a Colab reset, so later steps work without rerunning it.
+With `00_make_config.py --data-mode local` the data is copied to the Colab disk first (~45 min, repeated
+after every reset).
 
 Saved: <results>/progress/01_data__<split>.json, local manifest + audit JSON in the cache folder.
 """

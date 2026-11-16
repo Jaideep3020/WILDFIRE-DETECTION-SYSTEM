@@ -25,8 +25,9 @@ drive.mount("/content/drive")
 ```
 
 To update later: `!git pull` in the `xoftr` folder. If the folder exists, skip `git clone`.
-Other paths: pass `--workspace` / `--dataset-dir` to step 0. Notebook alternative: open `RUN_IN_COLAB.ipynb`;
-its cells run the same steps below.
+Other paths: pass `--workspace` / `--dataset-dir` to step 0. **Notebook: `xoftr_pipeline.ipynb`** (open from GitHub in Colab; its cells run the same steps below).
+By default HotSight is **read directly from Drive**; nothing is copied. Use step 0 `--data-mode local` to copy it to the
+Colab disk instead (faster reads, repeated after every reset) and `--cache-on-drive` to keep the aligned cache on Drive.
 
 ## Steps, in order
 
@@ -37,7 +38,7 @@ Run each command as a Colab cell (`!python ...`). After any step, `!python statu
 | Step | Script | What it does | Needs | Main output (in the results folder) |
 |---|---|---|---|---|
 | 0 | `steps/00_make_config.py` | writes `local_config.json` (paths, epochs) | - | `local_config.json` |
-| 1 | `steps/01_data.py` | copies HotSight from Drive to the Colab disk, audits splits, masks, homographies | 0 | local manifest + audit; `progress/` |
+| 1 | `steps/01_data.py` | audits splits, masks, homographies of the data on Drive (saved, restored after resets) | 0 | `manifests/`, local manifest; `progress/` |
 | 2 | `steps/02_match_pairs.py` | XoFTR matching pairs for **every image** + basic alignment | 1, checkpoint | `matching_pairs/`, `preprocessed/`, `match_cache/` |
 | 3 | `steps/03_finetune_xoftr.py` | fine-tunes XoFTR on the training split | 1, checkpoint | `xoftr_finetune_<split>/` |
 | 4 | `steps/04_registration_study.py` | alignment variants and their quality table | 1, 3 | `registration_summary.csv` |
@@ -130,12 +131,13 @@ thermal), `xoftr` (per image; thermal off if the fit fails), `xoftr_fallback` (e
 
 ## Resuming after a Colab reset
 
-Kept on Drive: results, progress, `match_cache/`, checkpoints, fine-tuned XoFTR, the code, dataset and weights.
-Lost: the local dataset copy and aligned cache. So after a reset: mount Drive, `%cd` to `xoftr`, `!git pull`,
-`!python bootstrap.py`, `!python steps/00_make_config.py [--quick]` (same options as before), `!python steps/01_data.py
---split both`, then rerun the step that was running. Steps 2-4 rebuild the aligned cache from the saved matches; a
-step that needs the local data stops with an instruction if step 1 was not rerun. Keep the same settings between
-sessions: a changed config makes a resumed run fail with a "different configuration" error.
+Kept on Drive: the dataset (read in place), results, progress, the audit (`manifests/`), `match_cache/`, checkpoints,
+fine-tuned XoFTR and the code. Lost: the installed packages and the aligned-input cache on the Colab disk. So after a
+reset: mount Drive, `%cd` to `xoftr`, `!git pull`, `!python bootstrap.py`, `!python steps/00_make_config.py [--quick]`
+(same options as before), then rerun the step that was running. The audit is restored automatically (no step 1 rerun
+needed in Drive mode); steps 2-4 rebuild the aligned cache from the saved matches, which re-reads the images from Drive.
+In `--data-mode local`, rerun step 1 too (it copies the data again). Keep the same settings between sessions: a
+changed config makes a resumed run fail with a "different configuration" error.
 
 ## Outputs
 
