@@ -149,8 +149,9 @@ def prepare_cache(cfg, records, force=False, rgb_corruption="none", severity=0.0
     cache = Path(cfg["cache_root"]) / "prepared" / signature
     cache.mkdir(parents=True, exist_ok=True)
     # Raw XoFTR matches depend only on weights, matching resolution, CLAHE and the images, so
-    # they are shared by xoftr / xoftr_fallback / xoftr_pooled.
-    match_cache = Path(cfg["cache_root"]) / "matches" / digest({"weights": checkpoint_hash,
+    # they are shared by xoftr / xoftr_fallback / xoftr_pooled. They are stored on Drive (small files),
+    # so matching is not repeated after a Colab runtime reset.
+    match_cache = Path(cfg["output_root"]) / "match_cache" / digest({"weights": checkpoint_hash,
         "resize": cfg["registration"]["resize"], "clahe": cfg["registration"]["clahe"],
         "corruption": rgb_corruption, "severity": severity})
 
