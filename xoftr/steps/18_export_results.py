@@ -112,6 +112,15 @@ def main():
                 done = study.update_readme_results(readme, table, note)
                 print(f"README results table {'updated: ' + str(readme) if done else 'NOT updated (README or its RESULTS markers not found)'}")
         rel_out = out.resolve().relative_to(PROJECT.parent.resolve()) if out.resolve().is_relative_to(PROJECT.parent.resolve()) else out
+        try:   # a .gitignore rule could silently hide the export from `git add`
+            import subprocess
+            ignored = subprocess.run(["git", "-C", str(PROJECT.parent), "check-ignore", "-q", str((out / "_export_info.json").resolve())],
+                                     capture_output=True).returncode == 0
+        except Exception:
+            ignored = False
+        if ignored:
+            print("\nWARNING: git ignores this folder (a .gitignore rule matches it). Run `git pull` to get the fixed .gitignore, "
+                  "or add the files with `git add -f`.")
         print("\nNext (run from the repository folder):")
         print(f"  git switch -c results/{root.name}")
         print(f"  git add {rel_out.as_posix()} README.md")
