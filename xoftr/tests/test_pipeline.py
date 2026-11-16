@@ -201,39 +201,86 @@ def fake_xoftr_checkpoint():
     return path
 
 
-def test_ablation_runner_end_to_end(tmp_path, cfg, monkeypatch):
-    import ablate
+def run_script(name, *args):
+    import runpy
+    import sys
+    old = sys.argv
+    sys.argv = [name, *args]
+    try:
+        runpy.run_path(str(PROJECT / name), run_name="__main__")
+    finally:
+        sys.argv = old
+
+
+def test_make_config_writes_valid_settings(tmp_path, capsys):
+    out = tmp_path / "local_config.json"
+    run_script("steps/00_make_config.py", "--workspace", str(tmp_path / "ws"), "--quick", "--out", str(out))
+    cfg = load_config(out)
+    assert cfg["training"]["epochs"] == 1 and cfg["output_root"].endswith("results_quicktest")
+    assert cfg["drive_data_root"].endswith("HotSightDataset")
+
+
+def test_step_scripts_run_in_order(tmp_path, cfg, monkeypatch, capsys):
+    from wildfire import progress, study
     from wildfire.registration import prepare_cache
     created = fake_xoftr_checkpoint()
     try:
         records = make_records(tmp_path)
         cfg["registration"]["resize"] = 128
         cfg["xoftr_finetune"] = {"epochs": 2, "batch_size": 2, "height": 256, "width": 320, "freeze_backbone_epochs": 1}
-        monkeypatch.setattr(ablate, "prepare", lambda c: prepare_cache(c, records))
-        monkeypatch.setattr(ablate, "ROBUSTNESS", [("smoke", 0.5), ("thermal_off", 1.0)])
-        monkeypatch.setitem(ablate.STEPS, "B", ("registration", [
-            {"registration.method": "xoftr_pooled"},
-            {"registration.method": "xoftr_fallback", "registration.weights": "finetuned"}]))
+        write_json(Path(cfg["cache_root"]) / "manifest_canopy.json", records)
+        monkeypatch.setattr(study, "prepare", lambda c: prepare_cache(c, records))
+        monkeypatch.setattr(study, "ROBUSTNESS", [("smoke", 0.5), ("thermal_off", 1.0)])
         config = tmp_path / "cfg.json"
         write_json(config, cfg)
-        monkeypatch.setattr("sys.argv", ["ablate.py", "--config", str(config), "--steps", "A,B,C", "--split", "canopy",
-                                         "--final-splits", "canopy", "--fusion", "rgb,cmx_gated", "--backbones", "mit_b0"])
-        torch.set_num_threads(2)
-        ablate.main()
-        ablate.main()  # second call must resume/skip without error
+        base = ["--config", str(config)]
         root = Path(cfg["output_root"])
+        torch.set_num_threads(2)
+
+        # An ablation step must refuse to run before the step it depends on.
+        with pytest.raises(SystemExit):
+            run_script("steps/11_ablation_fusion.py", *base, "--split", "canopy")
+
+        run_script("steps/02_match_pairs.py", *base, "--split", "canopy")
+        run_script("steps/03_finetune_xoftr.py", *base, "--split", "canopy")
+        run_script("steps/04_registration_study.py", *base, "--split", "canopy", "--quick")
+        run_script("steps/10_baseline.py", *base, "--split", "canopy", "--stage", "train")   # train now, evaluate later
+        assert not (root / "ablation_summary.csv").exists()
+        run_script("steps/10_baseline.py", *base, "--split", "canopy", "--stage", "evaluate")
+        run_script("steps/11_ablation_fusion.py", *base, "--split", "canopy", "--fusion", "rgb,cmx_gated", "--backbones", "mit_b0")
+        run_script("steps/12_ablation_registration.py", *base, "--split", "canopy", "--quick")
+        run_script("steps/13_ablation_preprocessing.py", *base, "--split", "canopy")
+        run_script("steps/14_ablation_regularization.py", *base, "--split", "canopy")
+        run_script("steps/05_train.py", *base, "--split", "canopy", "--model", "early", "--registration", "provided")
+        run_script("steps/06_evaluate.py", *base, "--split", "canopy", "--model", "early", "--registration", "provided")
+        run_script("steps/07_robustness.py", *base, "--split", "canopy", "--model", "early", "--registration", "provided")
+        run_script("steps/15_final_runs.py", *base, "--split", "canopy", "--ablation-split", "canopy")
+        run_script("steps/16_final_robustness.py", *base, "--split", "canopy", "--ablation-split", "canopy")
+        run_script("steps/17_report.py", *base, "--split", "canopy")
+        run_script("status.py", *base)
+
         assert not (root / "ablation_errors.csv").exists(), (root / "ablation_errors.csv").read_text()
-        summary = (root / "ablation_summary.csv").read_text().splitlines()
-        assert len(summary) >= 5 and "delta_test_mIoU_vs_baseline" in summary[0]
-        assert (root / "registration_summary.csv").exists()
-        assert (root / "xoftr_finetune_canopy" / "best.ckpt").exists()
-        assert len((root / "xoftr_finetune_canopy" / "history.csv").read_text().splitlines()) == 4
+        for step in ("02_match_pairs", "03_finetune_xoftr", "04_registration_study", "10_baseline", "11_ablation_fusion",
+                     "12_ablation_registration", "13_ablation_preprocessing", "14_ablation_regularization",
+                     "05_train", "06_evaluate", "07_robustness", "15_final_runs", "16_final_robustness"):
+            assert read_json(progress.record_path(root, step, "canopy"))["status"] == "done", step
+        assert (root / "progress_log.csv").exists()
         assert any((root / "matching_pairs").glob("*/sample0/matches.csv"))
         assert any((root / "preprocessed").glob("*/sample0/alignment_overlay.jpg"))
-        assert len((root / "robustness_summary.csv").read_text().splitlines()) >= 4
-        decisions = read_json(root / "ablation_decisions.json")
-        final = root / decisions["final_runs"][0] / "evaluation" / "test" / "predictions"
-        assert any(final.glob("*/labels.png")) and (root / "FINAL_RESULTS.md").exists()
+        assert any((root / "match_cache").glob("*/sample0.npz"))
+        assert (root / "xoftr_finetune_canopy" / "best.ckpt").exists()
+        assert (root / "registration_summary.csv").exists()
+        summary = (root / "ablation_summary.csv").read_text().splitlines()
+        assert len(summary) >= 6 and "delta_test_mIoU_vs_baseline" in summary[0]
+        state = read_json(root / "ablation_state.json")
+        assert {"baseline", "fusion", "registration", "preprocessing", "regularization"} <= set(state["steps"])
+        final = root / state["final"]["final_runs"][0] / "evaluation" / "test" / "predictions"
+        assert any(final.glob("*/labels.png")) and any(final.glob("*/overlay.jpg"))
+        assert len((root / "robustness_summary.csv").read_text().splitlines()) >= 5
+        assert (root / "FINAL_RESULTS.md").exists()
+        # Re-running a finished step must skip, not retrain or fail.
+        run_script("steps/11_ablation_fusion.py", *base, "--split", "canopy", "--fusion", "rgb,cmx_gated", "--backbones", "mit_b0")
+        assert "Next:" in capsys.readouterr().out
     finally:
         if created:
             created.unlink()

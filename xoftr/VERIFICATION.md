@@ -1,23 +1,13 @@
 # Verification performed
 
-Local platform: Windows, Python 3.12.9, PyTorch 2.6.0+cpu, torchvision 0.21.0+cpu.
+Environment: Linux, Python 3.13, PyTorch CPU. Tiny synthetic data only.
 
-- 14 pytest cases passed, including matching-pair exports with both nonempty and empty correspondence sets.
-- All project Python files compiled successfully.
-- Every notebook code cell compiled as Python.
-- Real bundled XoFTR-640 checkpoint loaded strictly and completed inference.
-- Official ImageNet MiT-B0 weights downloaded, converted and loaded into both CMX encoders
-  with complete encoder parameter coverage.
-- CMX, reliability-gated CMX and RGB baseline forward passes completed.
-- A tiny synthetic run completed training, checkpoint resume, validation calibration,
-  tiled evaluation and original-grid segmentation export.
-- Zero thermal validity made gated predictions independent of thermal input.
-- Invalid synchronization retained the sample and disabled thermal evidence.
+- `python -m pytest -q`: 17 passed, 1 skipped (the skipped test needs the real XoFTR checkpoint).
+- The step-by-step test runs steps 2, 3, 4, 10-17, 5-7 and status.py in order, checks that step 11 refuses to run
+  before step 10, that training can run in a separate stage from test evaluation, that finished steps are skipped
+  on a rerun, and that matching pairs, pre-processed inputs, progress files, summaries, masks and overlays are written.
+- XoFTR fine-tuning supervision was checked against a known image shift (coarse and fine ground truth).
+- MiT-B2 weight-name conversion was checked structurally; the download itself was not possible in this environment.
 
-Two upstream warnings remain: timm's legacy import path and torch.meshgrid's future
-indexing requirement. Neither prevented these tests.
-
-Not performed: full HotSight download/training, real dataset accuracy measurement,
-Colab GPU execution, real-fog or hot-rock field validation. No accuracy result is claimed.
-
-Run `python -m pytest -q` after setup to repeat the included tests in Colab.
+Not performed: any run on a GPU, on the real HotSight data or XoFTR checkpoint, against Google Drive, or with real
+Hugging Face downloads in this environment. No accuracy result is claimed.

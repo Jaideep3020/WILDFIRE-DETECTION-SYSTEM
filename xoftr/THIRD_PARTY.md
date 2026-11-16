@@ -4,7 +4,7 @@
 
 - https://github.com/OnderT/XoFTR
 - Source copied from the user's existing XoFTR-main/src folder, not claimed byte-identical to upstream HEAD.
-- Bundled checkpoint: user's weights/weights_xoftr_640.ckpt.
+- Checkpoint weights_xoftr_640.ckpt is NOT included in this repository; place it in weights/ (see README).
 - Apache-2.0 license retained in vendor/xoftr/LICENSE.
 - Only the inference model and configuration are imported by this pipeline; the original
   training utilities and their old dependencies are not required.

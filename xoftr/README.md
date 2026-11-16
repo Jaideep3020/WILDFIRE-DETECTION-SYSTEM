@@ -1,255 +1,175 @@
-# HotSight + XoFTR + CMX: Colab ablation pipeline (v2)
+# HotSight RGB-thermal segmentation: XoFTR alignment + CMX fusion (Colab)
 
-## v2: step-by-step ablation (start here)
+Every stage is a **separate script** in `steps/`. Each one saves its results to the results folder on Drive,
+records its progress there (`progress/`, `progress_log.csv`), and can be rerun safely: finished work is skipped,
+interrupted training resumes from the last finished epoch. `python status.py` shows what has run and what to run next.
 
-1. Open `xoftr/RUN_IN_COLAB.ipynb` in Colab (File > Open notebook > GitHub, or from Drive after cloning)
-   on an L4 GPU. Cell 1 clones this repository into `MyDrive/WILDFIRE-DETECTION-SYSTEM` (or pulls updates)
-   and runs from `MyDrive/WILDFIRE-DETECTION-SYSTEM/xoftr`. For a private repository, set `GITHUB_TOKEN` in cell 1.
-2. Put `weights_xoftr_640.ckpt` in `MyDrive/` or in `xoftr/weights/` (without it, the registration study and
-   step B are skipped and everything else still runs). `weights/` is not tracked by git.
-3. First run with `QUICK_TEST = True` (a few minutes), then set it to `False`.
+Code status: checked on tiny synthetic data on CPU (the full step-by-step run, resume and skip behaviour, and the
+dependency checks between steps). It has **not** been run on a GPU, on the real HotSight data, or against Google
+Drive. Run the quick test first (below); no accuracy result is claimed.
 
-`ablate.py` runs the study and is safe to rerun after a disconnect. Order of work:
+## Setup (once per Colab session)
 
-1. **Data**: copy HotSight from Drive to local disk once per session, audit every pair.
-2. **Registration study** (needs the XoFTR checkpoint): pretrained XoFTR matches for **every image pair**
-   (saved to `matching_pairs/`), XoFTR **fine-tuning** on the training split with homography supervision
-   (`xoftr_finetune_<split>/`), then a quality table for pretrained / fine-tuned / pooled / CLAHE matching
-   (`registration_summary.csv`).
-3. **Baseline**: RGB-only MiT-B0. Every later run reports its difference from this baseline.
-4. **Ablation steps** (winner by **validation** mIoU is carried forward; test scores never choose):
+Use an L4 GPU runtime. Keep these in Drive (this repo does not contain them):
 
-| Step | Factor | Variants |
-|---|---|---|
-| A | Fusion x encoder | {`rgb`, `thermal`, `early`, `cmx`, `cmx_gated`} x {MiT-B0, MiT-B2} |
-| B | Registration | `xoftr`, `xoftr_fallback`, `xoftr_pooled`, fine-tuned fallback, fine-tuned pooled, CLAHE-before-matching (vs supplied homography) |
-| C | Thermal pre-processing | `color` vs `gray_clahe` (grayscale + CLAHE + gradient) |
-| D | Training regularisation | thermal dropout off; RGB corruption augmentation off |
+- `MyDrive/Stego-Chaos/XOFTR/HotSightDataset/` (contains `Data/`)
+- `MyDrive/Stego-Chaos/XOFTR/weights_xoftr_640.ckpt`
 
-5. **Final**: the winning configuration and the baseline on both held-out-site splits, masks/overlays saved,
-   robustness tests (fog, smoke, dark, blur, missing thermal) for both.
-
-Registration methods: `xoftr` = per-pair homography, thermal disabled when the fit is rejected;
-`xoftr_fallback` = per-pair, else the supplied homography; `xoftr_pooled` = one homography per supplied
-frame range fitted to the matches of all its frames, else supplied. `registration.weights` selects
-`pretrained` or `finetuned` XoFTR. XoFTR fine-tuning selects its checkpoint on validation pairs by agreement
-with the supplied homography; epoch 0 is the pretrained model, so the selected checkpoint is never worse
-than pretrained on that measure. The supplied homographies are approximate, so this is domain adaptation,
-not a gain in ground-truth accuracy.
-
-Saved in `MyDrive/HotSightRuns/`: `registration_summary.csv`, `ablation_summary.csv` (with
-`delta_*_vs_baseline` columns), `robustness_summary.csv`, `ablation_decisions.json`, `ablation_errors.csv`,
-`FINAL_RESULTS.md`, `matching_pairs/`, `xoftr_finetune_<split>/`, and one folder per run (`history.csv`,
-`best.pt`, `last.pt`, `evaluation/test/metrics.json`, `per_image.csv`, predictions for final runs).
-
-`preprocessed/<signature>/<image>/` holds the aligned inputs for every image and registration variant
-(set `exports.save_preprocessed` to false to skip). Masks and overlays are saved for the final and baseline
-runs; add `--save-all-predictions` to save them for every experiment (roughly 1 GB per experiment).
-
-Not included: GAN-based pre-processing, pseudo-label training, multiple seeds per experiment.
-
----
-
-## Original notes (single-run pipeline)
-
-Open **RUN_IN_COLAB.ipynb** in Google Colab and select a GPU runtime. The notebook
-mounts Drive, extracts this project into `/content/wildfire_colab`, runs setup,
-downloads the original labelled dataset, prepares registration, trains, calibrates
-on validation, evaluates the held-out test split and previews saved segmentation.
-
-## Included
-
-- Original HotSight download with a recorded Hugging Face revision; no preview-Parquet training.
-- Official burn-held-out CSV splits, strict mask decoding and recovered-IR selection.
-- Frozen XoFTR-640 with bundled checkpoint; original-coordinate IR-to-RGB homographies.
-- Matching-pair NPZ/CSV files, correspondence-line JPEGs and registration reports saved incrementally in Drive.
-- Supplied-homography and RGB-only registration baselines.
-- Official CMX MiT-B0 rectification/fusion and MLP decoder modules.
-- `cmx_gated`: explicitly modified CMX with validity/reliability weighting and RGB fallback.
-- ImageNet MiT-B0 initialization for both encoders; decoder/fusion trained on HotSight.
-- Cropped training, full-image tiled validation, epoch-boundary resume and best checkpoint selection.
-- Five-class scores, confusion matrices, approximate pixel PR curves and frame-level fire metrics.
-- Original-grid masks (IDs **1..5**), colour masks, overlays, entropy images and region JSON.
-- Synthetic corruption tests with either fixed alignment or freshly recomputed XoFTR alignment.
-- Optional conservative grayscale intensity-anomaly candidates (disabled until verified).
-
-No pretrained HotSight segmentation checkpoint is claimed. You must train before
-evaluating. Initial predictions from an untrained decoder are not useful fire detection.
-
-## Quick start
-
-1. Upload `wildfire_colab.zip` to `MyDrive/wildfire_colab.zip`.
-2. Upload/open `RUN_IN_COLAB.ipynb` in Colab and select GPU.
-3. Run notebook cells in order. Change the Drive ZIP path in cell 1 if necessary.
-4. Results persist under `MyDrive/HotSightRuns/<run_name>/`.
-
-The ZIP already includes XoFTR-640 and the converted ImageNet MiT-B0 weights.
-If MiT-B0 weights are missing, `bootstrap.py` downloads `nvidia/mit-b0`, records its
-revision and hash, converts names to the CMX layout, and requires complete encoder coverage.
-The XoFTR checkpoint is the one supplied in your local XoFTR-main folder.
-Keep the vendor licenses and THIRD_PARTY.md with redistributed copies.
-
-The notebook uses **Colab's existing torch/torchvision CUDA installation**. It does
-not replace it with a CPU build or install the obsolete original Lightning stack.
-If package installation asks for a runtime restart, restart before proceeding.
-
-## Pipeline commands
-
-Run from this project directory after `python bootstrap.py`:
-
-```bash
-python run.py download --config local_config.json
-python run.py audit --config local_config.json
-python run.py prepare --config local_config.json
-python run.py train --config local_config.json
-python run.py calibrate --config local_config.json
-python run.py evaluate --config local_config.json
+```python
+from google.colab import drive
+drive.mount("/content/drive")
+!git clone --branch claude/laughing-feynman-fymle4 --single-branch https://github.com/Jaideep3020/WILDFIRE-DETECTION-SYSTEM.git /content/drive/MyDrive/WILDFIRE-DETECTION-SYSTEM
+%cd /content/drive/MyDrive/WILDFIRE-DETECTION-SYSTEM/xoftr
+!mkdir -p weights && cp /content/drive/MyDrive/Stego-Chaos/XOFTR/weights_xoftr_640.ckpt weights/
+!python bootstrap.py
 ```
 
-`python run.py all --config local_config.json` runs these stages in order.
-After interruption use `train --resume` (or `all --resume`). Resume starts at the
-last completed epoch and restores optimizer, scheduler, scaler and RNG state.
-It does not resume halfway through an epoch. Use the same config and dataset revision.
+To update later: `!git pull` in the `xoftr` folder. If the folder exists, skip `git clone`.
+Other paths: pass `--workspace` / `--dataset-dir` to step 0. Notebook alternative: open `RUN_IN_COLAB.ipynb`;
+its cells run the same steps below.
 
-For evaluation without retraining, use `evaluate --checkpoint /path/to/best.pt`.
-The checkpoint must belong to the same model and held-out split.
+## Steps, in order
 
-## Data and dimensions
+Run each command as a Colab cell (`!python ...`). After any step, `!python status.py` shows progress.
+`--split both` means graminoid and canopy (the two official burn-held-out splits). For the quick test use
+`--split graminoid` everywhere and add the `--quick` flags shown.
 
-Original RGB: 2688 x 1512 colour PNG. Thermal: 640 x 360 colourized/recovered PNG,
-upscaled onboard from the detector. Masks: ASCII digits 1..5, one digit per RGB pixel.
-The code maps IDs to 0..4 internally; exported label PNGs restore 1..5.
+| Step | Script | What it does | Needs | Main output (in the results folder) |
+|---|---|---|---|---|
+| 0 | `steps/00_make_config.py` | writes `local_config.json` (paths, epochs) | - | `local_config.json` |
+| 1 | `steps/01_data.py` | copies HotSight from Drive to the Colab disk, audits splits, masks, homographies | 0 | local manifest + audit; `progress/` |
+| 2 | `steps/02_match_pairs.py` | XoFTR matching pairs for **every image** + basic alignment | 1, checkpoint | `matching_pairs/`, `preprocessed/`, `match_cache/` |
+| 3 | `steps/03_finetune_xoftr.py` | fine-tunes XoFTR on the training split | 1, checkpoint | `xoftr_finetune_<split>/` |
+| 4 | `steps/04_registration_study.py` | alignment variants and their quality table | 1, 3 | `registration_summary.csv` |
+| 10 | `steps/10_baseline.py` | baseline: RGB-only, MiT-B0 | 1 | run folder, `ablation_state.json` |
+| 11 | `steps/11_ablation_fusion.py` | ablation A: fusion model x encoder | 10 | run folders, `ablation_summary.csv` |
+| 12 | `steps/12_ablation_registration.py` | ablation B: alignment variant | 11, 3 | run folders |
+| 13 | `steps/13_ablation_preprocessing.py` | ablation C: thermal pre-processing | 12 | run folders |
+| 14 | `steps/14_ablation_regularization.py` | ablation D: thermal dropout / RGB corruption | 13 | run folders |
+| 15 | `steps/15_final_runs.py` | winner + baseline on both sites; masks and overlays saved | 10-14 | `<run>/evaluation/test/predictions/` |
+| 16 | `steps/16_final_robustness.py` | fog, smoke, dark, blur, thermal-off tests | 15 | `robustness_summary.csv` |
+| 17 | `steps/17_report.py` | tables and `FINAL_RESULTS.md` | any | `FINAL_RESULTS.md` |
 
-| ID | Class |
+Single-experiment tools (any configuration, no ablation bookkeeping): `steps/05_train.py`, `steps/06_evaluate.py`,
+`steps/07_robustness.py`. Optional: `python run_all.py [--quick] [--from N]` runs the steps above in order and
+stops at the first failure.
+
+### Quick test (about an hour; confirms every step runs)
+
+```python
+!python steps/00_make_config.py --quick
+!python steps/01_data.py --split graminoid
+!python steps/02_match_pairs.py --split graminoid
+!python steps/03_finetune_xoftr.py --split graminoid
+!python steps/04_registration_study.py --split graminoid --quick
+!python steps/10_baseline.py
+!python steps/11_ablation_fusion.py --fusion rgb,cmx_gated --backbones mit_b0
+!python steps/12_ablation_registration.py --quick
+!python steps/13_ablation_preprocessing.py
+!python steps/14_ablation_regularization.py
+!python steps/15_final_runs.py --split graminoid
+!python steps/16_final_robustness.py --split graminoid
+!python steps/17_report.py
+!python status.py
+```
+
+Results go to `.../XOFTR/results_quicktest/`. One-epoch scores will be poor; this only checks that nothing breaks.
+
+### Full study
+
+```python
+!python steps/00_make_config.py
+!python steps/01_data.py --split both
+!python steps/02_match_pairs.py --split both
+!python steps/03_finetune_xoftr.py --split both
+!python steps/04_registration_study.py --split both
+!python steps/10_baseline.py
+!python steps/11_ablation_fusion.py
+!python steps/12_ablation_registration.py
+!python steps/13_ablation_preprocessing.py
+!python steps/14_ablation_regularization.py
+!python steps/15_final_runs.py --split both
+!python steps/16_final_robustness.py --split both
+!python steps/17_report.py
+```
+
+Results go to `.../XOFTR/results/`. This trains about 20 models (half on MiT-B2) and takes many hours on an L4,
+likely more than one session. Steps 10-14 all use the graminoid site to choose settings (use the same `--split`
+in all of them); step 15 then evaluates the winner on both sites.
+
+## How to verify each step
+
+| After step | Check |
 |---|---|
-| 1 | Active |
-| 2 | Smoldering |
-| 3 | Warm |
-| 4 | Background |
-| 5 | Unknown |
+| 0 | the printed paths exist; no `[!]` warnings |
+| 1 | `01_data` status `done`; the printed audit shows 427/69/455 (graminoid) or 406/49/496 (canopy) train/val/test frames and the recovered-thermal count |
+| 2 | `matching_pairs/<signature>/<image>/matches.jpg` exists for every image (status shows the count); the printed summary has accepted frames and a median disagreement in pixels |
+| 3 | `xoftr_finetune_<split>/history.csv`: epoch 0 is the pretrained model; `selected=True` marks the kept checkpoint; `done.json` exists |
+| 4 | `registration_summary.csv` has one row per variant; lower `median_disagreement_with_supplied_px` and more accepted frames are better, with the caveat below |
+| 10-14 | each run folder has `history.csv` (every epoch) and `train_done.json`; `ablation_state.json` lists candidates and the winner per step by validation mIoU |
+| 15 | `ablation_summary.csv` has rows with `delta_*_vs_baseline` columns; open a few `overlay.jpg` files in `<run>/evaluation/test/predictions/<image>/` |
+| 16 | `robustness_summary.csv` has rows for fog, smoke, dark, blur, `thermal_off` |
+| any | `ablation_errors.csv` should not exist; each row is a failed or skipped experiment with its reason |
 
-Unknown is trained and scored. Only synthetic padding uses ignore ID 255.
-Warm means visibly burned material without visible flames/smoke, not a Celsius band.
+## Ablation logic
 
-XoFTR defaults to 640 longest side (640 x 360 for these frames), one grayscale
-channel. CMX sees three-channel RGB and three-channel thermal representations,
-normalized independently with ImageNet channel constants; this is image processing,
-not radiometric calibration. Matching and segmentation images are separate copies.
+Each ablation step varies one factor around the best setting so far, and the variant with the best
+**validation** mIoU is carried forward (saved in `ablation_state.json`). Test scores are reported but never used to
+choose. Every run is compared with the baseline (RGB-only, MiT-B0) in `ablation_summary.csv`.
+Steps 11-14 take `--stage train` (train and choose the winner), `--stage evaluate` (score on the test site) or
+`--stage all` (default), so training and test scoring can be run separately. Add `--save-predictions` to save masks
+and overlays for every variant (roughly 1 GB each); final runs always save them. A step refuses to run before the
+step it depends on unless `--allow-skip` is given.
 
-For Colab, default working resolution is **1344 x 756**, with 512 x 512 crops and
-384-pixel inference stride. Evaluation upsamples probability maps and scores against
-the ORIGINAL 2688 x 1512 masks. Set `data.working_long_side=0` before preparation
-and use a new run name for a native-resolution experiment. Native resolution costs
-more disk/time and does not recover extra thermal sensor detail.
+Fusion models: `rgb`, `thermal`, `early` (RGB + thermal + valid mask stacked), `cmx` (official CMX modules),
+`cmx_gated` (CMX with validity/reliability gating, an extension, not a published CMX result). Encoders: MiT-B0, MiT-B2
+(ImageNet weights downloaded by `bootstrap.py`). Registration methods: `provided` (dataset homography), `rgb` (no
+thermal), `xoftr` (per image; thermal off if the fit fails), `xoftr_fallback` (else dataset homography),
+`xoftr_pooled` (one homography per dataset frame range from all its matches, else dataset homography);
+`--xoftr-weights finetuned` selects the fine-tuned XoFTR.
 
-## Configuration and experimental controls
+## Resuming after a Colab reset
 
-- `split`: `graminoid` (427/69/455) or `canopy` (406/49/496).
-- `registration.method`: `xoftr`, `provided`, or `rgb`.
-- `model.name`: `cmx_gated`, `cmx` (unmodified CMX backbone with masked IR input), or `rgb`.
-- `registration.clahe`: optional matching-only ablation; off by default.
-- `registration.ransac_threshold_px`: in ORIGINAL RGB pixels.
-- Quality thresholds are initial heuristics, NOT calibrated reliability probabilities.
-- XoFTR failure produces zero thermal validity; it never silently substitutes the reference H.
-- Supplied matrices are comparison references, not perfect geometric ground truth.
-- The reported reference-grid disagreement is NOT independent landmark accuracy.
-- `training.thermal_dropout` teaches the gated model to operate without thermal input.
-- `rgb` uses the MiT RGB stages and an MLP decoder; unused thermal parameters remain instantiated.
-- `cmx_gated` is an extension, not a reproduction of published CMX benchmark numbers.
-- Gating suppresses thermal features before cross-modal interaction. Full-image zero validity
-  makes output independent of thermal input. Partial-footprint attention can still propagate
-  contextual information spatially; it is not a claim of mathematically isolated RGB pixels.
+Kept on Drive: results, progress, `match_cache/`, checkpoints, fine-tuned XoFTR, the code, dataset and weights.
+Lost: the local dataset copy and aligned cache. So after a reset: mount Drive, `%cd` to `xoftr`, `!git pull`,
+`!python bootstrap.py`, `!python steps/00_make_config.py [--quick]` (same options as before), `!python steps/01_data.py
+--split both`, then rerun the step that was running. Steps 2-4 rebuild the aligned cache from the saved matches; a
+step that needs the local data stops with an instruction if step 1 was not rerun. Keep the same settings between
+sessions: a changed config makes a resumed run fail with a "different configuration" error.
 
-Separate run names are required for different configs. Prepared cache signatures include
-source content hashes, registration settings and checkpoint hash. Re-audit if input files
-change. After a Colab VM reset, download and prepare again; Drive checkpoints survive.
-Pin `dataset_revision` to the SHA from `download_provenance.json` when reproducing a run.
-
-## Evaluation outputs
+## Outputs
 
 ```
-<output_root>/<run_name>/
-  config.json, data_manifest.json
-  matching_pairs/<cache_signature>/
-    index.json
-    <sample_id>/
-      matches.npz, matches.csv, matches.jpg, registration.json
-  best.pt, last.pt
-  history.json, history.csv, last_validation.json
-  alarm_thresholds.json
-  evaluation/test/
-    metrics.json
-    per_image.csv
-    confusion_matrix.csv, confusion_matrix.png
-    active_pr.json, smoldering_pr.json
-    class_mapping.json
-    predictions/<sample_id>/
-      labels.png, colour.png, overlay.jpg, uncertainty.png
-      regions.json
-      probabilities.npz                  # optional, large
-      anomaly_native_ir.png, anomaly_rgb.png  # only when available
+<results>/
+  progress/<step>__<split>.json   status, timing and per-item results of every step
+  progress_log.csv                one line per event
+  ablation_state.json             winners and carry-forward bookkeeping
+  registration_summary.csv        alignment quality per variant
+  ablation_summary.csv            every evaluated run, with delta_*_vs_baseline columns
+  robustness_summary.csv          scores under each corruption
+  ablation_errors.csv             failed or skipped experiments (only if any)
+  FINAL_RESULTS.md                readable summary
+  match_cache/                    raw XoFTR matches (reused after a reset)
+  matching_pairs/<sig>/<image>/   matches.npz, matches.csv, matches.jpg, registration.json
+  preprocessed/<sig>/<image>/     rgb, aligned thermal, valid mask, CLAHE version, alignment overlay, info.json
+  xoftr_finetune_<split>/         best.ckpt, last.ckpt, history.csv, done.json
+  <run_name>/                     config.json, history.csv, best.pt, last.pt, alarm_thresholds.json,
+                                  evaluation/test/{metrics.json, per_image.csv, confusion_matrix.*, predictions/<image>/...}
 ```
 
-`matches.npz` contains every XoFTR correspondence (`rgb`, `ir`, `confidence`).
-CSV coordinates use the ORIGINAL image sizes, not the resized matching inputs.
-`matches.jpg` draws the 150 highest-confidence correspondences by default; it is a
-preview only. Green lines meet the fitted homography's residual threshold; orange
-lines do not, or cannot be assessed. Neither is an independently verified ground-truth
-correspondence. Rejected registrations are saved too. Each sample is exported as it
-finishes, so completed Drive exports survive a later session interruption.
+## Data and scoring notes
 
-Dataset images and aligned training caches stay on `/content` for faster training.
-These local files disappear when the Colab VM is reset; re-download/re-prepare them.
-Drive's matching-pair exports, checkpoints and segmentation outputs persist. The
-exported matches are research results; this version rebuilds the training cache after
-a VM reset instead of automatically restoring it from the matching-pair exports.
+Original RGB 2688x1512; thermal 640x360 (upscaled from 160x120, colourised, not radiometric). Masks are ASCII digits
+1..5: Active, Smoldering, Warm, Background, Unknown (internally 0..4; exported label PNGs use 1..5). Unknown is trained
+and scored. Working resolution is 1344x756 with 512x512 crops, but scores are computed against the original masks.
+Confusion rows are true classes. The supplied homographies are approximate (the dataset reports median 2 px, max
+15 px control-point error), so "disagreement with the supplied homography" in `registration_summary.csv` is not
+ground-truth error, and XoFTR fine-tuning adapts the matcher to the domain rather than proving better accuracy.
+Frame-level detection F1 is not object-detection AP. Synthetic fog/smoke tests are stress tests, not evidence of
+real-smoke robustness. Each experiment uses one seed, so small differences may be noise.
 
-Confusion rows=true and columns=predicted. Macro scores exclude classes absent from
-both truth and predictions; undefined ratios are JSON null. Dice and pixel F1 have
-the same definition. The fixed supplied-homography footprint is used for comparable
-overlap scores across registration methods. Failed registrations are retained in scores.
+Third-party code and weights: see `THIRD_PARTY.md`. HotSight's licence was not yet published when this was written;
+check the dataset card before redistributing anything derived from it.
 
-PR curves use a bounded-memory 1000-bin approximation. `calibrate` selects pixel
-thresholds on validation only; region-size filtering is separately configured. Frame
-detection F1 is NOT object-detection AP. Regions are connected pixel components, not
-annotated object instances. No GPS coordinates or square-metre burned area are inferred.
-Entropy maps are not calibrated correctness probabilities. Timings cover segmentation
-only; registration is precomputed and reported separately in per-frame cache JSON.
-
-## Robustness and anomaly analysis
-
-```bash
-python run.py robustness --config local_config.json --corruption fog --severity 0.3
-python run.py robustness --config local_config.json --corruption fog --severity 0.3 --full-pipeline
-```
-
-The first holds registration fixed; the second reruns matching on degraded RGB.
-Supported synthetic stressors: fog-like contrast veil, darkening, blur. These are
-controlled image corruptions, not a physical atmospheric model or proof of real-fog
-robustness. The clean test labels are retained for these corruption experiments.
-Real obscuration/Unknown evaluation needs appropriately annotated observations.
-
-Anomaly analysis is disabled by default because grayscale conversion of an arbitrary
-thermal colour palette does not preserve heat ordering. Enable only after verifying
-the representation: `anomaly.enabled=true`, `representation="verified_grayscale"`.
-The code also checks near-equal channels and otherwise marks anomaly analysis unavailable.
-Polarity/monotonicity must be verified by the researcher; equal channels alone cannot prove it.
-Candidates use local median contrast and a robust residual-scale approximation.
-They NEVER override the semantic mask. Heated rocks and soil need verified hard-negative
-examples; this code does not claim a trained hot-rock classifier.
-
-## Validation and limitations
-
-Run `python -m pytest -q`. Tests include ASCII mask IDs, transformation direction,
-Unknown scoring, thermal-fallback independence, tiled edges, real XoFTR checkpoint
-inference, and a synthetic training/resume/calibration/export cycle.
-
-The pipeline is research software. Local CPU tests do not establish full HotSight
-accuracy, Colab GPU throughput or field reliability. Train and evaluate both official
-partitions before drawing comparative claims. Start with supplied-homography or RGB
-baselines to distinguish registration issues from segmentation issues.
-
-Sources: [HotSight](https://huggingface.co/datasets/hotsightdataset/HotSight),
-[XoFTR](https://github.com/OnderT/XoFTR),
-[CMX](https://github.com/huaaaliu/RGBX_Semantic_Segmentation),
-[MiT-B0](https://huggingface.co/nvidia/mit-b0).
+`run.py` is the earlier single-run entry point (`download`, `audit`, `prepare`, `train`, `calibrate`, `evaluate`,
+`robustness`); the step scripts above are the supported workflow.
