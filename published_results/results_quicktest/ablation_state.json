@@ -1,0 +1,203 @@
+{
+  "split": "graminoid",
+  "baseline": {
+    "model.name": "rgb",
+    "model.backbone": "mit_b0"
+  },
+  "best": {
+    "overrides": {
+      "model.name": "cmx_gated",
+      "model.backbone": "mit_b0",
+      "data.thermal_repr": "gray_clahe"
+    },
+    "score": 0.34955482649336694,
+    "name": "graminoid_cmx_gated_provided_b0_gray_clahe"
+  },
+  "best_thermal": {
+    "overrides": {
+      "model.name": "cmx_gated",
+      "model.backbone": "mit_b0",
+      "data.thermal_repr": "gray_clahe"
+    },
+    "score": 0.34955482649336694,
+    "name": "graminoid_cmx_gated_provided_b0_gray_clahe"
+  },
+  "steps": {
+    "baseline": {
+      "trained": true,
+      "candidates": [
+        {
+          "run_name": "graminoid_rgb_provided_b0_color",
+          "val_mIoU": 0.2984222990442772,
+          "overrides": {
+            "model.name": "rgb",
+            "model.backbone": "mit_b0"
+          }
+        }
+      ],
+      "winner": "graminoid_rgb_provided_b0_color"
+    },
+    "fusion": {
+      "origin": {
+        "overrides": {
+          "model.name": "rgb",
+          "model.backbone": "mit_b0"
+        },
+        "name": "graminoid_rgb_provided_b0_color",
+        "score": 0.2984222990442772
+      },
+      "candidates": [
+        {
+          "run_name": "graminoid_rgb_provided_b0_color",
+          "val_mIoU": 0.2984222990442772,
+          "overrides": {
+            "model.name": "rgb",
+            "model.backbone": "mit_b0"
+          }
+        },
+        {
+          "run_name": "graminoid_rgb_provided_b0_color",
+          "val_mIoU": 0.2984222990442772,
+          "overrides": {
+            "model.name": "rgb",
+            "model.backbone": "mit_b0"
+          }
+        },
+        {
+          "run_name": "graminoid_cmx_gated_provided_b0_color",
+          "val_mIoU": 0.34841045773911195,
+          "overrides": {
+            "model.name": "cmx_gated",
+            "model.backbone": "mit_b0"
+          }
+        }
+      ],
+      "winner": "graminoid_cmx_gated_provided_b0_color",
+      "trained": true,
+      "overall_best_after_step": "graminoid_cmx_gated_provided_b0_color"
+    },
+    "registration": {
+      "origin": {
+        "overrides": {
+          "model.name": "cmx_gated",
+          "model.backbone": "mit_b0"
+        },
+        "name": "graminoid_cmx_gated_provided_b0_color",
+        "score": 0.34841045773911195
+      },
+      "candidates": [
+        {
+          "run_name": "graminoid_cmx_gated_provided_b0_color",
+          "val_mIoU": 0.34841045773911195,
+          "overrides": {
+            "model.name": "cmx_gated",
+            "model.backbone": "mit_b0"
+          }
+        },
+        {
+          "run_name": "graminoid_cmx_gated_xoftr_fallback_b0_color_weightsfinetuned",
+          "val_mIoU": 0.3399642077875709,
+          "overrides": {
+            "model.name": "cmx_gated",
+            "model.backbone": "mit_b0",
+            "registration.method": "xoftr_fallback",
+            "registration.weights": "finetuned"
+          }
+        }
+      ],
+      "winner": "graminoid_cmx_gated_provided_b0_color",
+      "trained": true,
+      "overall_best_after_step": "graminoid_cmx_gated_provided_b0_color"
+    },
+    "preprocessing": {
+      "origin": {
+        "overrides": {
+          "model.name": "cmx_gated",
+          "model.backbone": "mit_b0"
+        },
+        "name": "graminoid_cmx_gated_provided_b0_color",
+        "score": 0.34841045773911195
+      },
+      "candidates": [
+        {
+          "run_name": "graminoid_cmx_gated_provided_b0_color",
+          "val_mIoU": 0.34841045773911195,
+          "overrides": {
+            "model.name": "cmx_gated",
+            "model.backbone": "mit_b0"
+          }
+        },
+        {
+          "run_name": "graminoid_cmx_gated_provided_b0_gray_clahe",
+          "val_mIoU": 0.34955482649336694,
+          "overrides": {
+            "model.name": "cmx_gated",
+            "model.backbone": "mit_b0",
+            "data.thermal_repr": "gray_clahe"
+          }
+        }
+      ],
+      "winner": "graminoid_cmx_gated_provided_b0_gray_clahe",
+      "trained": true,
+      "overall_best_after_step": "graminoid_cmx_gated_provided_b0_gray_clahe"
+    },
+    "regularization": {
+      "origin": {
+        "overrides": {
+          "model.name": "cmx_gated",
+          "model.backbone": "mit_b0",
+          "data.thermal_repr": "gray_clahe"
+        },
+        "name": "graminoid_cmx_gated_provided_b0_gray_clahe",
+        "score": 0.34955482649336694
+      },
+      "candidates": [
+        {
+          "run_name": "graminoid_cmx_gated_provided_b0_gray_clahe",
+          "val_mIoU": 0.34955482649336694,
+          "overrides": {
+            "model.name": "cmx_gated",
+            "model.backbone": "mit_b0",
+            "data.thermal_repr": "gray_clahe"
+          }
+        },
+        {
+          "run_name": "graminoid_cmx_gated_provided_b0_gray_clahe_thermal_dropout0p0",
+          "val_mIoU": 0.3448147935084016,
+          "overrides": {
+            "model.name": "cmx_gated",
+            "model.backbone": "mit_b0",
+            "data.thermal_repr": "gray_clahe",
+            "training.thermal_dropout": 0.0
+          }
+        },
+        {
+          "run_name": "graminoid_cmx_gated_provided_b0_gray_clahe_rgb_corruption_probability0p0",
+          "val_mIoU": 0.3265686633043151,
+          "overrides": {
+            "model.name": "cmx_gated",
+            "model.backbone": "mit_b0",
+            "data.thermal_repr": "gray_clahe",
+            "training.rgb_corruption_probability": 0.0
+          }
+        }
+      ],
+      "winner": "graminoid_cmx_gated_provided_b0_gray_clahe",
+      "trained": true,
+      "overall_best_after_step": "graminoid_cmx_gated_provided_b0_gray_clahe"
+    }
+  },
+  "final": {
+    "overrides": {
+      "model.name": "cmx_gated",
+      "model.backbone": "mit_b0",
+      "data.thermal_repr": "gray_clahe"
+    },
+    "final_runs": [
+      "graminoid_cmx_gated_provided_b0_gray_clahe"
+    ],
+    "baseline_runs": [
+      "graminoid_rgb_provided_b0_color"
+    ]
+  }
+}

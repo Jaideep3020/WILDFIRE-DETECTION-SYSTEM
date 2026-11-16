@@ -1,0 +1,22 @@
+{
+  "step": "16_final_robustness",
+  "split": "graminoid",
+  "status": "done",
+  "started": "2026-11-16 18:43:00",
+  "finished": "2026-11-16 21:08:14",
+  "code_version": "0483701",
+  "info": {},
+  "items": {
+    "graminoid_rgb_provided_b0_color": {
+      "status": "done",
+      "detail": "all corruptions",
+      "time": "2026-11-16 19:46:06"
+    },
+    "graminoid_cmx_gated_provided_b0_gray_clahe": {
+      "status": "done",
+      "detail": "all corruptions",
+      "time": "2026-11-16 21:08:14"
+    }
+  },
+  "updated": "2026-11-16 21:08:14"
+}

@@ -1,0 +1,217 @@
+{
+  "full_rgb": {
+    "mIoU": 0.29658379709210336,
+    "macro_F1": 0.4486356381705784,
+    "macro_Dice": 0.4486356381705784,
+    "pixel_accuracy": 0.5069278808516691,
+    "per_class": {
+      "active": {
+        "IoU": 0.32248460908676346,
+        "precision": 0.5200891535352119,
+        "recall": 0.45909974240794016,
+        "F1": 0.4876950655924139,
+        "Dice": 0.4876950655924139,
+        "support_pixels": 69099956
+      },
+      "smoldering": {
+        "IoU": 0.25063103504308415,
+        "precision": 0.4176642060744969,
+        "recall": 0.38525832681637767,
+        "F1": 0.40080731729874264,
+        "Dice": 0.40080731729874264,
+        "support_pixels": 298976510
+      },
+      "warm": {
+        "IoU": 0.2936661112525474,
+        "precision": 0.43542345277027844,
+        "recall": 0.47424542509278184,
+        "F1": 0.454006035557684,
+        "Dice": 0.454006035557684,
+        "support_pixels": 627572618
+      },
+      "background": {
+        "IoU": 0.45922511201476107,
+        "precision": 0.6450347265162181,
+        "recall": 0.6145234751109717,
+        "F1": 0.6294095520062783,
+        "Dice": 0.6294095520062783,
+        "support_pixels": 756976379
+      },
+      "unknown": {
+        "IoU": 0.1569121180633609,
+        "precision": 0.2572235479516699,
+        "recall": 0.286917277767607,
+        "F1": 0.2712602203977731,
+        "Dice": 0.2712602203977731,
+        "support_pixels": 96611017
+      }
+    },
+    "confusion_matrix": [
+      [
+        31723772,
+        10525931,
+        21130957,
+        3739968,
+        1979328
+      ],
+      [
+        7570564,
+        115183190,
+        128067138,
+        31869359,
+        16286259
+      ],
+      [
+        7254649,
+        80684008,
+        297623443,
+        216291831,
+        25718687
+      ],
+      [
+        13060076,
+        44903789,
+        197772669,
+        465179755,
+        36060090
+      ],
+      [
+        1387735,
+        24482496,
+        38932234,
+        4089182,
+        27719370
+      ]
+    ],
+    "convention": "rows=true, columns=predicted; absent-both classes excluded from macro averages; undefined ratios=null"
+  },
+  "supplied_reference_footprint": {
+    "mIoU": 0.2979386528627829,
+    "macro_F1": 0.44452704170915747,
+    "macro_Dice": 0.44452704170915747,
+    "pixel_accuracy": 0.514485391050963,
+    "per_class": {
+      "active": {
+        "IoU": 0.34193118843345205,
+        "precision": 0.5209637259349745,
+        "recall": 0.49874177434499434,
+        "F1": 0.5096106139877661,
+        "Dice": 0.5096106139877661,
+        "support_pixels": 53540873
+      },
+      "smoldering": {
+        "IoU": 0.32070488406622616,
+        "precision": 0.4444502830905669,
+        "recall": 0.5352857548701515,
+        "F1": 0.48565714859602893,
+        "Dice": 0.48565714859602893,
+        "support_pixels": 197243095
+      },
+      "warm": {
+        "IoU": 0.30631460023497104,
+        "precision": 0.4438753331423009,
+        "recall": 0.4970839401899955,
+        "F1": 0.4689752379401918,
+        "Dice": 0.4689752379401918,
+        "support_pixels": 370731422
+      },
+      "background": {
+        "IoU": 0.4428366867926817,
+        "precision": 0.6461169998944843,
+        "recall": 0.5846375312421536,
+        "F1": 0.613841733920801,
+        "Dice": 0.613841733920801,
+        "support_pixels": 407517522
+      },
+      "unknown": {
+        "IoU": 0.07790590478658382,
+        "precision": 0.336835023420172,
+        "recall": 0.09202014976904424,
+        "F1": 0.1445504741009996,
+        "Dice": 0.1445504741009996,
+        "support_pixels": 60115627
+      }
+    },
+    "confusion_matrix": [
+      [
+        26703070,
+        10271044,
+        14086370,
+        2406739,
+        73650
+      ],
+      [
+        6487167,
+        105581419,
+        67144900,
+        16409374,
+        1620235
+      ],
+      [
+        6183820,
+        67958401,
+        184284636,
+        108563134,
+        3741431
+      ],
+      [
+        10658140,
+        34722560,
+        118430927,
+        238250038,
+        5455857
+      ],
+      [
+        1224865,
+        19021648,
+        31225226,
+        3112039,
+        5531849
+      ]
+    ],
+    "convention": "rows=true, columns=predicted; absent-both classes excluded from macro averages; undefined ratios=null"
+  },
+  "frames": 455,
+  "registration_unavailable_frames": 5,
+  "segmentation_seconds_per_frame": 0.44775149597141767,
+  "peak_gpu_memory_bytes": 240750080,
+  "checkpoint": "/content/drive/MyDrive/Stego-Chaos/XOFTR/results_quicktest/graminoid_cmx_gated_provided_b0_gray_clahe/best.pt",
+  "split": "test",
+  "working_long_side": 1344,
+  "scored_grid": "original RGB mask grid",
+  "corruption": "fog",
+  "severity": 0.2,
+  "alarm_thresholds": {
+    "active": 0.7087087087087087,
+    "smoldering": 0.3313313313313313
+  },
+  "threshold_source": "validation calibration",
+  "frame_detection": {
+    "active": {
+      "TN": 12,
+      "FP": 5,
+      "FN": 51,
+      "TP": 387,
+      "precision": 0.9872448979591837,
+      "recall": 0.8835616438356164,
+      "F1": 0.9325301204819277,
+      "definition": "frame contains a class component of at least alarm_min_pixels; not object-level detection AP"
+    },
+    "smoldering": {
+      "TN": 3,
+      "FP": 7,
+      "FN": 1,
+      "TP": 444,
+      "precision": 0.9844789356984479,
+      "recall": 0.9977528089887641,
+      "F1": 0.9910714285714286,
+      "definition": "frame contains a class component of at least alarm_min_pixels; not object-level detection AP"
+    }
+  },
+  "notes": [
+    "No test labels influence prediction or thresholds.",
+    "Dice and pixel F1 are equivalent under the same aggregation.",
+    "Entropy is an uncertainty heuristic, not calibrated correctness probability.",
+    "Timing excludes cached XoFTR registration and export IO."
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "step": "13_ablation_preprocessing",
+  "split": "graminoid",
+  "status": "done",
+  "started": "2026-11-16 17:39:47",
+  "finished": "2026-11-16 17:50:05",
+  "code_version": "0483701",
+  "info": {
+    "stage": "all"
+  },
+  "items": {
+    "graminoid_cmx_gated_provided_b0_gray_clahe": {
+      "status": "done",
+      "detail": "val mIoU 0.34955482649336694",
+      "time": "2026-11-16 17:50:04"
+    }
+  },
+  "updated": "2026-11-16 17:50:05"
+}
