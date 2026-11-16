@@ -1,0 +1,20 @@
+{
+  "step": "12_ablation_registration",
+  "split": "graminoid",
+  "status": "done",
+  "started": "2026-11-16 17:18:09",
+  "finished": "2026-11-16 17:39:44",
+  "code_version": "0483701",
+  "info": {
+    "stage": "all",
+    "variants": 1
+  },
+  "items": {
+    "graminoid_cmx_gated_xoftr_fallback_b0_color_weightsfinetuned": {
+      "status": "done",
+      "detail": "val mIoU 0.3399642077875709",
+      "time": "2026-11-16 17:39:44"
+    }
+  },
+  "updated": "2026-11-16 17:39:44"
+}

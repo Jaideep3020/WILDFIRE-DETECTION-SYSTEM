@@ -1,0 +1,9 @@
+{
+  "thresholds": {
+    "active": 0.7387387387387387,
+    "smoldering": 0.3563563563563563
+  },
+  "source_split": "val",
+  "checkpoint_sha256": "2f0bf4d628cbefc8ca4e5c31f95ea618b8fd4b895f8399f1f0047a2c05ca759c",
+  "objective": "maximum approximate pixel F1; argmax segmentation requirement and region-size filter applied subsequently"
+}

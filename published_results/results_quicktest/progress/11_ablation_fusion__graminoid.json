@@ -1,0 +1,25 @@
+{
+  "step": "11_ablation_fusion",
+  "split": "graminoid",
+  "status": "done",
+  "started": "2026-11-16 17:08:12",
+  "finished": "2026-11-16 17:18:06",
+  "code_version": "0483701",
+  "info": {
+    "stage": "all",
+    "variants": 2
+  },
+  "items": {
+    "graminoid_rgb_provided_b0_color": {
+      "status": "done",
+      "detail": "val mIoU 0.2984222990442772",
+      "time": "2026-11-16 17:08:12"
+    },
+    "graminoid_cmx_gated_provided_b0_color": {
+      "status": "done",
+      "detail": "val mIoU 0.34841045773911195",
+      "time": "2026-11-16 17:18:06"
+    }
+  },
+  "updated": "2026-11-16 17:18:06"
+}

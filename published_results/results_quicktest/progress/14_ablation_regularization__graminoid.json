@@ -1,0 +1,24 @@
+{
+  "step": "14_ablation_regularization",
+  "split": "graminoid",
+  "status": "done",
+  "started": "2026-11-16 17:50:08",
+  "finished": "2026-11-16 18:09:49",
+  "code_version": "0483701",
+  "info": {
+    "stage": "all"
+  },
+  "items": {
+    "graminoid_cmx_gated_provided_b0_gray_clahe_thermal_dropout0p0": {
+      "status": "done",
+      "detail": "val mIoU 0.3448147935084016",
+      "time": "2026-11-16 18:00:02"
+    },
+    "graminoid_cmx_gated_provided_b0_gray_clahe_rgb_corruption_probability0p0": {
+      "status": "done",
+      "detail": "val mIoU 0.3265686633043151",
+      "time": "2026-11-16 18:09:49"
+    }
+  },
+  "updated": "2026-11-16 18:09:49"
+}

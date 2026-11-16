@@ -1,0 +1,87 @@
+{
+  "mIoU": 0.34955482649336694,
+  "macro_F1": 0.43696829797091113,
+  "macro_Dice": 0.43696829797091113,
+  "pixel_accuracy": 0.927005368371181,
+  "per_class": {
+    "active": {
+      "IoU": 0.38853799319617843,
+      "precision": 0.4294596837266717,
+      "recall": 0.8030557265152012,
+      "F1": 0.5596360994081696,
+      "Dice": 0.5596360994081696,
+      "support_pixels": 807533
+    },
+    "smoldering": {
+      "IoU": 0.33209450691900505,
+      "precision": 0.44844501736367925,
+      "recall": 0.5613993316569643,
+      "F1": 0.49860502418421476,
+      "Dice": 0.49860502418421476,
+      "support_pixels": 2267997
+    },
+    "warm": {
+      "IoU": 0.08475139881374294,
+      "precision": 0.12794954415084966,
+      "recall": 0.20065677022365408,
+      "F1": 0.1562595796722179,
+      "Dice": 0.1562595796722179,
+      "support_pixels": 965330
+    },
+    "background": {
+      "IoU": 0.9423902335379084,
+      "precision": 0.983355622052964,
+      "recall": 0.9576659570772421,
+      "F1": 0.9703407865899532,
+      "Dice": 0.9703407865899532,
+      "support_pixels": 65654868
+    },
+    "unknown": {
+      "IoU": 0.0,
+      "precision": 0.0,
+      "recall": 0.0,
+      "F1": 0.0,
+      "Dice": 0.0,
+      "support_pixels": 412688
+    }
+  },
+  "confusion_matrix": [
+    [
+      648494,
+      39514,
+      40520,
+      79005,
+      0
+    ],
+    [
+      197767,
+      1273252,
+      285371,
+      491134,
+      20473
+    ],
+    [
+      140040,
+      470691,
+      193700,
+      160440,
+      459
+    ],
+    [
+      523371,
+      983306,
+      988104,
+      62875432,
+      284655
+    ],
+    [
+      351,
+      72497,
+      6183,
+      333657,
+      0
+    ]
+  ],
+  "convention": "rows=true, columns=predicted; absent-both classes excluded from macro averages; undefined ratios=null",
+  "resolution": "working image grid; final evaluation scores original label grid"
+}

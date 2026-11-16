@@ -1,0 +1,25 @@
+{
+  "step": "01_data",
+  "split": "graminoid",
+  "status": "done",
+  "started": "2026-11-16 15:57:09",
+  "finished": "2026-11-16 15:57:14",
+  "code_version": "0483701",
+  "info": {
+    "source": "",
+    "local": "/content/drive/MyDrive/Stego-Chaos/XOFTR/HotSightDataset"
+  },
+  "items": {
+    "copy": {
+      "status": "done",
+      "detail": "/content/drive/MyDrive/Stego-Chaos/XOFTR/HotSightDataset",
+      "time": "2026-11-16 15:57:10"
+    },
+    "audit": {
+      "status": "done",
+      "detail": "reused the saved audit (use --force to redo it)",
+      "time": "2026-11-16 15:57:14"
+    }
+  },
+  "updated": "2026-11-16 15:57:14"
+}

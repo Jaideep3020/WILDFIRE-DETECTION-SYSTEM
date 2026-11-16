@@ -178,9 +178,10 @@ contained no results when this section was written).
 <!-- RESULTS:START -->
 | Run | Split | Role | Model | Encoder | Alignment | Val mIoU | Test mIoU | Test macro-F1 | Active IoU | Smoldering IoU | Δ test mIoU vs baseline |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+| `graminoid_rgb_provided_b0_color` | graminoid | baseline | rgb | MiT-B0 | none (RGB-only) | 0.2984 | 0.2704 | 0.4145 | 0.3115 | 0.1080 | +0.0000 |
+| `graminoid_cmx_gated_provided_b0_gray_clahe` | graminoid | final | cmx_gated | MiT-B0 | provided | 0.3496 | 0.2930 | 0.4434 | 0.3137 | 0.2530 | +0.0226 |
 
-Source: TODO (no results exported yet).
+Source: `published_results/results_quicktest/ablation_summary.csv` (full numbers) and `published_results/results_quicktest/ABLATION_REPORT.md` (the baseline and every ablation explained). Exported 2026-11-16 21:47:34 from commit `f731945`; single runs (one seed each), differences may be noise.
 <!-- RESULTS:END -->
 
 Only numbers are published (no segmentation masks or images). How to publish: [section 11](#publishing-results-to-github-step-18).

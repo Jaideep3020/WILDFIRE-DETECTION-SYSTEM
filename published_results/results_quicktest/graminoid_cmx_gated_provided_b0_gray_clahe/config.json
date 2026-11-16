@@ -1,0 +1,79 @@
+{
+  "seed": 42,
+  "data_root": "/content/drive/MyDrive/Stego-Chaos/XOFTR/HotSightDataset",
+  "cache_root": "/content/hotsight_cache",
+  "output_root": "/content/drive/MyDrive/Stego-Chaos/XOFTR/results_quicktest",
+  "run_name": "graminoid_cmx_gated_provided_b0_gray_clahe",
+  "dataset_revision": "main",
+  "split": "graminoid",
+  "device": "cuda",
+  "exports": {
+    "save_matching_pairs": true,
+    "max_visualized_matches": 150,
+    "save_preprocessed": true
+  },
+  "registration": {
+    "method": "provided",
+    "checkpoint": "/content/drive/MyDrive/WILDFIRE-DETECTION-SYSTEM/xoftr/weights/weights_xoftr_640.ckpt",
+    "resize": 640,
+    "clahe": false,
+    "min_matches": 12,
+    "min_inliers": 10,
+    "min_inlier_ratio": 0.25,
+    "min_coverage": 0.02,
+    "ransac_threshold_px": 6.0,
+    "max_median_error_px": 6.0,
+    "max_sync_gap_s": 0.1,
+    "weights": "pretrained"
+  },
+  "data": {
+    "working_long_side": 1344,
+    "crop_size": 512,
+    "stride": 384,
+    "patches_per_image": 4,
+    "fire_crop_probability": 0.5,
+    "num_workers": 4,
+    "thermal_repr": "gray_clahe"
+  },
+  "model": {
+    "name": "cmx_gated",
+    "backbone": "mit_b0",
+    "decoder_dim": 256,
+    "pretrained": true,
+    "pretrained_file": "/content/drive/MyDrive/WILDFIRE-DETECTION-SYSTEM/xoftr/weights/mit_b0_imagenet.pth"
+  },
+  "training": {
+    "epochs": 1,
+    "batch_size": 8,
+    "learning_rate": 6e-05,
+    "weight_decay": 0.01,
+    "dice_weight": 0.5,
+    "amp": true,
+    "gradient_clip": 1.0,
+    "thermal_dropout": 0.15,
+    "rgb_corruption_probability": 0.25,
+    "early_stopping_patience": 8
+  },
+  "evaluation": {
+    "split": "test",
+    "save_probabilities": false,
+    "save_overlays": true,
+    "alarm_probability": 0.5,
+    "alarm_min_pixels": 16
+  },
+  "anomaly": {
+    "enabled": false,
+    "representation": "disabled",
+    "window": 31,
+    "z_threshold": 3.0,
+    "minimum_contrast": 8.0,
+    "minimum_region_pixels": 3
+  },
+  "drive_data_root": "",
+  "xoftr_finetune": {
+    "epochs": 1,
+    "batch_size": 4,
+    "learning_rate": 2e-05,
+    "freeze_backbone_epochs": 2
+  }
+}
