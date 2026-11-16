@@ -170,12 +170,20 @@ The full table with the source file and line of every value is in **[docs/HYPERP
 
 ## 8. Results
 
-No metrics, logs or figures exist in this repository. After a run, the tables are written to the results folder (`ablation_summary.csv`,
-`registration_summary.csv`, `robustness_summary.csv`, `FINAL_RESULTS.md`).
+One summary table: the final model and the baseline on each held-out site (RGB-only MiT-B0 is the baseline; see
+`ABLATION_REPORT.md`, written by step 17, for how every variant differs). It is **generated from your real results** by
+`steps/18_export_results.py` and committed with them; until you run it, the table below is an empty placeholder (this repository
+contained no results when this section was written).
 
-| Model / variant | Split | mIoU | Active IoU | Smoldering IoU | Source file |
-|---|---|---|---|---|---|
-| TODO | TODO | TODO | TODO | TODO | TODO: no results available |
+<!-- RESULTS:START -->
+| Run | Split | Role | Model | Encoder | Alignment | Val mIoU | Test mIoU | Test macro-F1 | Active IoU | Smoldering IoU | Δ test mIoU vs baseline |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+
+Source: TODO (no results exported yet).
+<!-- RESULTS:END -->
+
+Only numbers are published (no segmentation masks or images). How to publish: [section 11](#publishing-results-to-github-step-18).
 
 ---
 
@@ -246,6 +254,7 @@ Run from `xoftr/`; prefix with `!` in Colab. `--split` accepts `graminoid`, `can
 !python steps/15_final_runs.py --split both
 !python steps/16_final_robustness.py --split both
 !python steps/17_report.py
+!python steps/18_export_results.py                            # values only, into published_results/; fills the README results table
 !python status.py
 ```
 
@@ -258,6 +267,32 @@ Run from `xoftr/`; prefix with `!` in Colab. `--split` accepts `graminoid`, `can
 | 10-14 | `history.csv` per run; winners in `ablation_state.json` | `<run>/`, `ablation_summary.csv` |
 | 15 | open some `overlay.jpg` | `<run>/evaluation/test/predictions/<image>/` |
 | 16 | rows for fog, smoke, dark, blur, thermal_off | `robustness_summary.csv` |
+
+### Publishing results to GitHub (step 18)
+
+Do **not** commit the whole results folder: checkpoints can exceed GitHub's 100 MB per-file limit and thousands of images bloat the repo.
+Step 18 copies **only values** (CSV, JSON, Markdown: summary tables, metrics, histories, progress, and `ABLATION_REPORT.md`, which explains the
+baseline and how every ablation variant differs) into `published_results/<results folder>/`, and writes the single results table of
+[section 8](#8-results) into this README. It never copies segmentation masks, overlays or other images, checkpoints or matches
+(`--dry-run` lists what would be copied; `--max-file-mb` skips large files). Then commit and push from the repository folder (Colab shown):
+
+```python
+%cd /content/drive/MyDrive/WILDFIRE-DETECTION-SYSTEM/xoftr
+!python steps/18_export_results.py
+%cd ..
+!git config user.name "<your name>"
+!git config user.email "<your email>"
+!git switch -c results/<results-folder-name>
+!git add published_results README.md
+!git commit -m "Add results"
+from getpass import getpass
+token = getpass("GitHub token (not stored)")
+!git push https://x-access-token:{token}@github.com/Jaideep3020/WILDFIRE-DETECTION-SYSTEM.git results/<results-folder-name>
+```
+
+Create the token on GitHub under Settings > Developer settings > Personal access tokens (fine-grained, this repository only, permission
+Contents: read and write). Never paste a token into a notebook cell's text, a file or a chat; the `getpass` prompt keeps it out of the notebook.
+Open a pull request from the `results/...` branch if you want the results merged into the main code branch.
 
 Single experiments: `steps/05_train.py`, `06_evaluate.py`, `07_robustness.py` (for example `--model cmx_gated --backbone mit_b0 --registration provided`).
 Ablation design: each of steps 11-14 varies one factor around the best validation result so far (baseline: RGB-only, MiT-B0); test scores are never used for choices. Steps 10-16 must use the same `--split`.

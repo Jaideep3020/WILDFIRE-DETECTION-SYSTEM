@@ -312,6 +312,34 @@ def test_step_scripts_run_in_order(tmp_path, cfg, monkeypatch, capsys):
         run_script("steps/15_final_runs.py", *base, "--split", "canopy", "--ablation-split", "canopy")
         run_script("steps/16_final_robustness.py", *base, "--split", "canopy", "--ablation-split", "canopy")
         run_script("steps/17_report.py", *base, "--split", "canopy")
+        report = (root / "ABLATION_REPORT.md").read_text()
+        import re
+        for section in report.split("\n## ")[1:]:   # no run may be listed twice within one ablation or final table
+            if not any(tag in section[:60] for tag in ("Baseline", "Ablation", "Final models")):
+                continue   # (the robustness table lists each run once per corruption, on purpose)
+            runs = re.findall(r"\| `([^`]+)` \|", section)
+            assert len(runs) == len(set(runs)), section[:80]
+        for needle in ("The baseline", "RGB-only, MiT-B0", "Ablation A", "Ablation B", "Ablation C", "Ablation D",
+                       "Varied around", "Final models versus the baseline", "Robustness", "Alignment quality"):
+            assert needle in report, needle
+        readme = tmp_path / "README.md"
+        readme.write_text("# t\n\n<!-- RESULTS:START -->\nTODO\n<!-- RESULTS:END -->\n\nafter\n")
+        run_script("steps/18_export_results.py", *base, "--split", "canopy", "--out", str(tmp_path / "published"), "--dry-run",
+                   "--readme", str(readme))
+        assert "TODO" in readme.read_text()   # dry run touches nothing
+        assert not (tmp_path / "published").exists()   # dry run copies nothing
+        run_script("steps/18_export_results.py", *base, "--split", "canopy", "--out", str(tmp_path / "published"), "--readme", str(readme))
+        text = readme.read_text()
+        assert "TODO" not in text and "| Run | Split | Role |" in text and text.count("| Run | Split | Role |") == 1
+        assert text.startswith("# t") and text.rstrip().endswith("after")   # surrounding README text untouched
+        assert (tmp_path / "published" / "RESULTS_TABLE.md").exists()
+        published = [p.relative_to(tmp_path / "published") for p in (tmp_path / "published").rglob("*") if p.is_file()]
+        names = {p.as_posix() for p in published}
+        assert {"ABLATION_REPORT.md", "ablation_summary.csv", "FINAL_RESULTS.md", "_export_info.json"} <= names
+        assert any(n.endswith("history.csv") for n in names) and any(n.endswith("metrics.json") for n in names)
+        # values only: no images, checkpoints, matches, matching pairs, pre-processed inputs or segmentation outputs
+        assert not [n for n in names if n.endswith((".jpg", ".png", ".pt", ".ckpt", ".npz"))
+                    or n.startswith(("matching_pairs", "preprocessed", "match_cache")) or "predictions" in n], sorted(names)
         run_script("status.py", *base)
 
         assert not (root / "ablation_errors.csv").exists(), (root / "ablation_errors.csv").read_text()
