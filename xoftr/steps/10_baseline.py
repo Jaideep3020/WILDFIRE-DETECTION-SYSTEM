@@ -4,7 +4,7 @@
   python steps/10_baseline.py --stage train         # train only; evaluate later with --stage evaluate
 
 Needs: step 1; step 2/04 are not needed (RGB-only uses no alignment).
-Saved: <results>/graminoid_rgb_rgb_b0_color/ (history.csv, best.pt, evaluation/test/metrics.json),
+Saved: <results>/graminoid_rgb_provided_b0_color/ (history.csv, best.pt, evaluation/test/metrics.json),
 ablation_state.json (the carry-forward record), progress/10_baseline__<split>.json.
 """
 import sys
