@@ -65,7 +65,7 @@ def main():
 
     weights = PROJECT / "weights"
     for name, hint in (("mit_b0_imagenet.pth", "python bootstrap.py --skip-install"), ("mit_b2_imagenet.pth", "python bootstrap.py --skip-install"),
-                       ("weights_xoftr_640.ckpt", "copy weights_xoftr_640.ckpt into xoftr/weights/ (see README, section 9 "Installation")")):
+                       ("weights_xoftr_640.ckpt", "copy weights_xoftr_640.ckpt into xoftr/weights/ (see README, section 9, Installation)")):
         if (weights / name).is_file():
             report("ok", f"weights/{name}")
         else:
@@ -81,7 +81,7 @@ def main():
             report("ok", f"HotSight dataset found in {ws / 'HotSightDataset'}")
         else:
             report("warn", f"HotSight not found in {ws / 'HotSightDataset'} (needs Data/samples.csv and the two splits_*.csv)",
-                   "download the original labelled Data/ folder from the dataset page (see README, section 4 "Data")")
+                   "download the original labelled Data/ folder from the dataset page (see README, section 4, Data)")
         if (ws / "weights_xoftr_640.ckpt").is_file():
             report("ok", "weights_xoftr_640.ckpt in the workspace")
         else:
