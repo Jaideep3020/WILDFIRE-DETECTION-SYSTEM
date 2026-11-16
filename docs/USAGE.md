@@ -10,6 +10,7 @@ Common to every `steps/` script: `--config FILE` (default `local_config.json`) a
 
 | Script | Arguments | Output |
 |---|---|---|
+| `check_setup.py` | `--workspace PATH` | `[ok]`/`[warn]`/`[fail]` lines for Python, packages, GPU, weights, dataset, checkpoint, free disk space; exit code 1 only for hard failures; installs and downloads nothing |
 | `bootstrap.py` | `--skip-install` (do not pip install), `--backbones mit_b0,mit_b2` | `xoftr/weights/mit_*_imagenet.pth` and provenance JSON; `environment.json` |
 | `steps/00_make_config.py` | `--workspace`, `--dataset-dir`, `--results-name`, `--quick`, `--epochs`, `--xoftr-epochs`, `--batch-size`, `--data-mode {drive,local}`, `--cache-on-drive`, `--cache-dir`, `--device`, `--out` | `local_config.json`; prints `[!]` for a missing dataset or checkpoint |
 

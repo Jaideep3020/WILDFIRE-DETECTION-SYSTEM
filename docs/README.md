@@ -9,3 +9,5 @@ from the code, the top-level [README](../README.md) and the code are authoritati
 
 Claims tagged `[S]` or `[K]` in these notes were not verified against the original papers in this project; check them
 before citing.
+- `ARCHITECTURE.md`, `HYPERPARAMETERS.md`, `USAGE.md` - how the code is organised, every setting with its source line, every script's arguments. Kept in sync with the code.
+- `FACTS_LEDGER.md` - a snapshot of the facts the README was written from (path:line); may be out of date.

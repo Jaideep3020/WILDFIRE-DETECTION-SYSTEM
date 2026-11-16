@@ -1,4 +1,6 @@
-# Facts ledger (scratch; produced before drafting README.md)
+# Facts ledger (a snapshot; may be out of date)
+
+Notes with `path:line` sources that the README was written from, taken at commit eff8b1d. The code has changed since; use it as a map, and verify against the code before relying on a line number.
 
 Generated 2026-11-16 from the repository at commit eff8b1d. Sources: file reads, grep with line numbers, `--help` of every script,
 `pytest --collect-only`, an import-only parameter count, and two web searches (SegFormer, MAGSAC++ arXiv IDs).
