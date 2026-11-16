@@ -327,17 +327,11 @@ and on another machine with the same dataset. Use `--force` only if the dataset 
 
 ---
 
-## 17. Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md): branch per change, small commits, tests must pass, no data/weights/results/tokens in git, clear notebook outputs, update this README with behaviour changes.
 
-## 18. License
 
-**TODO: this repository has no `LICENSE` file.** Third-party code keeps its licences: XoFTR (Apache-2.0, `xoftr/vendor/xoftr/LICENSE`), CMX (MIT, `xoftr/vendor/cmx/LICENSE`). The HotSight dataset licence was pending per its card; MiT weights follow their model cards.
 
-## 19. Citation
 
-**TODO: no `CITATION.cff` exists and no author or paper is recorded in the repository.** Until one is added, cite the works in [References](#20-references) that you use.
 
 ## 20. References
 
@@ -352,14 +346,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md): branch per change, small commits, tests 
 | Codebase | [XoFTR](https://github.com/OnderT/XoFTR), [CMX](https://github.com/huaaaliu/RGBX_Semantic_Segmentation) | vendored in `xoftr/vendor/` | `xoftr/THIRD_PARTY.md` |
 | Libraries | PyTorch, torchvision, timm, OpenCV, NumPy, Hugging Face Hub, einops, yacs, tqdm, matplotlib, pytest | | `xoftr/requirements.txt` |
 
-## 21. Acknowledgements and Contact
 
-**TODO: author, contact and acknowledgements are not recorded in the repository.** Built on the open-source XoFTR and CMX projects, the SegFormer / MiT models and the HotSight dataset.
 
 ---
 
-## TODO list
 
-1. Add a `LICENSE` file (none exists). 2. Add author/contact and `CITATION.cff`. 3. Add real results (none exist) and the measured training time and memory on a GPU.
-4. Run the quick test on real data and a GPU; confirm the CI workflow passes on GitHub. 5. Render and check the Mermaid diagrams on GitHub (only syntax-checked by eye here).
-6. XoFTR parameter count not computed. 7. Fix stale statements in `xoftr/THIRD_PARTY.md`; confirm the HotSight licence once published. 8. Add a linter/formatter configuration.
