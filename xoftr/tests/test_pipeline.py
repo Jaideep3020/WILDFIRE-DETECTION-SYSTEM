@@ -227,9 +227,43 @@ def test_make_config_writes_valid_settings(tmp_path, capsys):
     cfg = load_config(out)
     assert cfg["training"]["epochs"] == 1 and cfg["output_root"].endswith("results_quicktest")
     assert cfg["data_root"].endswith("HotSightDataset") and cfg["drive_data_root"] == ""   # read from Drive in place
+    assert cfg["device"] in ("cpu", "cuda")
     local = tmp_path / "local.json"
     run_script("steps/00_make_config.py", "--workspace", str(tmp_path / "ws"), "--data-mode", "local", "--out", str(local))
-    assert load_config(local)["data_root"] == "/content/HotSight"
+    local_cfg = load_config(local)   # off Colab, the local copy and cache live inside the workspace
+    assert local_cfg["data_root"] in ("/content/HotSight", str(tmp_path / "ws" / "HotSight_local"))
+    assert local_cfg["drive_data_root"].endswith("HotSightDataset")
+
+
+def test_saved_audit_is_portable_across_machines(tmp_path, cfg):
+    from wildfire import study
+    from wildfire.dataset import load_manifest, resolve_paths, to_portable
+    first = tmp_path / "laptop_a" / "HotSightDataset"
+    records = []
+    for i in range(2):
+        folder = first / "Data" / "clip" / f"s{i}"
+        folder.mkdir(parents=True)
+        files = {k: str(folder / f"{k}.bin") for k in ("rgb", "ir", "mask", "homography")}
+        for f in files.values():
+            Path(f).write_bytes(b"x")
+        records.append({"id": f"s{i}", **files})
+    portable = to_portable(records, first)
+    assert all(not Path(r[k]).is_absolute() for r in portable for k in ("rgb", "ir", "mask", "homography"))
+    second = tmp_path / "laptop_b" / "elsewhere" / "HotSightDataset"   # same dataset, different location
+    second.parent.mkdir(parents=True)
+    first.rename(second)
+    moved = resolve_paths(portable, second)
+    assert all(Path(r[k]).is_file() for r in moved for k in ("rgb", "ir", "mask", "homography"))
+    # a saved audit is restored without re-auditing when the data is reachable at the configured location
+    cfg.update(data_root=str(second), split="canopy")
+    write_json(Path(cfg["output_root"]) / "manifests" / "manifest_canopy.json", portable)
+    study.ensure_manifest(cfg)
+    assert Path(load_manifest(cfg)[0]["rgb"]).is_file()
+    # ...and is refused (so the audit is redone) when the dataset is not there
+    cfg["data_root"] = str(tmp_path / "missing")
+    (Path(cfg["cache_root"]) / "manifest_canopy.json").unlink()
+    with pytest.raises(SystemExit):
+        study.ensure_manifest(cfg)
 
 
 def test_audit_is_restored_from_drive_after_reset(tmp_path, cfg):

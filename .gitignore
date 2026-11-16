@@ -1,3 +1,36 @@
-wildfire_colab*.zip
-xoftr*.zip
+# Python
 __pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Data, weights, results and caches never go into git
+weights/
+*.ckpt
+*.pt
+*.pth
+HotSight/
+HotSightDataset/
+HotSight_local/
+workspace/
+results*/
+cache/
+Data/
+
+# Local settings and generated environment files
+local_config.json
+environment.json
+environment.freeze.txt
+.env
+*.zip
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

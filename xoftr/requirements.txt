@@ -1,4 +1,5 @@
-# Keep the Colab-provided torch/torchvision CUDA pair. bootstrap.py checks it.
+# torch and torchvision are NOT listed: on Colab keep the preinstalled GPU pair; on a laptop install them first
+# from https://pytorch.org/get-started/locally/ (CPU or CUDA build), then run: pip install -r requirements.txt
 numpy>=1.26,<3
 opencv-python-headless>=4.10,<5
 Pillow>=10,<13

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import random
 from collections import Counter
 from pathlib import Path
@@ -152,17 +153,33 @@ def build_manifest(cfg):
              "recovered_ir": sum(r["recovered_ir"] for r in records),
              "image_sizes": dict(Counter(f"{r['width']}x{r['height']}" for r in records)),
              "class_counts": np.sum([r["class_counts"] for r in records], axis=0).tolist()}
-    write_json(cache / f"manifest_{cfg['split']}.json", records)
+    portable = to_portable(records, cfg["data_root"])
+    write_json(cache / f"manifest_{cfg['split']}.json", portable)
     write_json(cache / f"audit_{cfg['split']}.json", audit)
-    # Persist the audit on Drive too, so a Colab reset does not require re-auditing 12 GB.
-    drive = Path(cfg["output_root"]) / "manifests"
-    write_json(drive / f"manifest_{cfg['split']}.json", records)
-    write_json(drive / f"audit_{cfg['split']}.json", audit)
+    # Persist the audit with the results too, so a reset or another machine does not re-audit 12 GB.
+    saved = Path(cfg["output_root"]) / "manifests"
+    write_json(saved / f"manifest_{cfg['split']}.json", portable)
+    write_json(saved / f"audit_{cfg['split']}.json", audit)
     return records
 
 
+PATH_FIELDS = ("rgb", "ir", "mask", "homography")
+
+
+def to_portable(records, data_root):
+    """Store file paths relative to data_root, so a saved audit works on any machine or mount point."""
+    base = Path(data_root).resolve()
+    return [{**r, **{k: Path(os.path.relpath(r[k], base)).as_posix() for k in PATH_FIELDS}} for r in records]
+
+
+def resolve_paths(records, data_root):
+    """Inverse of to_portable (absolute paths from older manifests are left unchanged)."""
+    base = Path(data_root).resolve()
+    return [{**r, **{k: (r[k] if os.path.isabs(r[k]) else str(base / r[k])) for k in PATH_FIELDS}} for r in records]
+
+
 def load_manifest(cfg):
-    return read_json(Path(cfg["cache_root"]) / f"manifest_{cfg['split']}.json")
+    return resolve_paths(read_json(Path(cfg["cache_root"]) / f"manifest_{cfg['split']}.json"), cfg["data_root"])
 
 
 def resize_shape(height, width, longest):

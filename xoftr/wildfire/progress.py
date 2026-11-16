@@ -18,6 +18,17 @@ def now():
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
+def code_version():
+    """Short git commit of the code that produced a result (None outside a git checkout)."""
+    try:
+        import subprocess
+        here = Path(__file__).resolve().parent
+        out = subprocess.run(["git", "-C", str(here), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=10)
+        return out.stdout.strip() or None
+    except Exception:
+        return None
+
+
 def record_path(root, step, split):
     return Path(root) / "progress" / f"{step}__{split or 'all'}.json"
 
@@ -39,7 +50,7 @@ class Tracker:
     def __init__(self, root, step, split, info):
         self.root, self.step, self.split = Path(root), step, split
         self.record = {"step": step, "split": split or "all", "status": "running", "started": now(),
-                       "finished": None, "info": info, "items": {}}
+                       "finished": None, "code_version": code_version(), "info": info, "items": {}}
         self.save()
         log_event(root, step, split, "start", info)
 
