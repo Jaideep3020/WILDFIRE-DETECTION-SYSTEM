@@ -5,7 +5,7 @@ pipeline that runs in Google Colab and can be developed on any laptop.
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Jaideep3020/WILDFIRE-DETECTION-SYSTEM/blob/claude/laughing-feynman-fymle4/xoftr/xoftr_pipeline.ipynb)
 
-> **Status.** The code is checked only on small synthetic data on CPU (20 tests: 19 pass, 1 needs the real XoFTR checkpoint).
+> **Status.** The code is checked only on small synthetic data on CPU (21 tests: 20 pass, 1 needs the real XoFTR checkpoint).
 > It has **not** been run on a GPU, on the real HotSight data, or against Google Drive, and **this repository contains no results**.
 > Start with the [quick test](#10-quick-start). Open items: no `LICENSE` file yet; results are published on separate branches (see section 8).
 
@@ -223,7 +223,7 @@ python -m pytest -q                                    # runs from the repositor
 Real steps run from the `xoftr/` folder (`cd xoftr`).
 
 **Verify.** `python xoftr/check_setup.py` prints `[ok]`, `[warn]` or `[fail]` per item with a fix line; `bootstrap.py` leaves `weights/mit_b0_imagenet.pth` and
-`weights/mit_b2_imagenet.pth`; `python -m pytest -q` should report `19 passed, 1 skipped` (the skipped test needs `weights/weights_xoftr_640.ckpt`).
+`weights/mit_b2_imagenet.pth`; `python -m pytest -q` should report `20 passed, 1 skipped` (the skipped test needs `weights/weights_xoftr_640.ckpt`).
 Without a GPU you can run the tests and tiny checks only.
 
 ---
@@ -329,7 +329,7 @@ Keep the same settings for a results folder: resuming with a changed configurati
 ## 14. Testing and Code Quality
 
 ```bash
-cd xoftr && python -m pytest -q      # 20 tests collected; 19 pass, 1 skipped without the XoFTR checkpoint
+cd xoftr && python -m pytest -q      # 21 tests collected; 20 pass, 1 skipped without the XoFTR checkpoint
 ```
 
 Tests (`xoftr/tests/test_pipeline.py`, synthetic data, no GPU or downloads) cover: mask decoding and Unknown scoring, homography direction, tiling edges, model forward passes,
