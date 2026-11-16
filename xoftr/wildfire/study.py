@@ -149,15 +149,28 @@ def write_csv(path, rows):
 
 
 # ----------------------------------------------------------------------------- data / registration
+def restore_audit(cfg):
+    """Copy the audit saved with the results back into the local cache if the dataset is reachable."""
+    from .dataset import resolve_paths
+    saved = Path(cfg["output_root"]) / "manifests" / f"manifest_{cfg['split']}.json"
+    if not saved.exists():
+        return False
+    records = read_json(saved)
+    if not records or not Path(resolve_paths(records[:1], cfg["data_root"])[0]["rgb"]).is_file():
+        return False   # dataset moved or not mounted: the audit must be redone
+    write_json(Path(cfg["cache_root"]) / f"manifest_{cfg['split']}.json", records)
+    audit = saved.with_name(f"audit_{cfg['split']}.json")
+    if audit.exists():
+        write_json(Path(cfg["cache_root"]) / f"audit_{cfg['split']}.json", read_json(audit))
+    return True
+
+
 def ensure_manifest(cfg):
     """The audited manifest lives on the Colab disk, so it is gone after a runtime reset."""
     manifest = Path(cfg["cache_root"]) / f"manifest_{cfg['split']}.json"
     saved = Path(cfg["output_root"]) / "manifests" / f"manifest_{cfg['split']}.json"
-    if not manifest.exists() and saved.exists():
-        records = read_json(saved)
-        if records and Path(records[0]["rgb"]).is_file():   # data still reachable at the audited location
-            write_json(manifest, records)
-            print(f"Restored the audited manifest from {saved} (no re-audit needed)")
+    if not manifest.exists() and restore_audit(cfg):
+        print(f"Restored the saved audit from {saved} (no re-audit needed)")
     if not manifest.exists():
         raise SystemExit(f"[missing] {manifest}\nRun first:  python steps/01_data.py --split {cfg['split']}\n"
                          "(it audits the data once; with data read from Drive this is saved and restored automatically)")
