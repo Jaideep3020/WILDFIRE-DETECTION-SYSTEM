@@ -367,3 +367,10 @@ def test_step_scripts_run_in_order(tmp_path, cfg, monkeypatch, capsys):
     finally:
         if created:
             created.unlink()
+
+
+def test_check_setup_reports_clearly(tmp_path, capsys):
+    run_script("check_setup.py", "--workspace", str(tmp_path / "missing_workspace"))
+    out = capsys.readouterr().out
+    assert "[ok] Python" in out and "failure(s)" in out
+    assert "HotSight not found" in out and "fix:" in out      # missing items come with a fix line, not a crash

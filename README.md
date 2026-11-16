@@ -7,7 +7,7 @@ pipeline that runs in Google Colab and can be developed on any laptop.
 
 > **Status.** The code is checked only on small synthetic data on CPU (20 tests: 19 pass, 1 needs the real XoFTR checkpoint).
 > It has **not** been run on a GPU, on the real HotSight data, or against Google Drive, and **this repository contains no results**.
-> Start with the [quick test](#10-quick-start). Items still open are listed under [TODO](#todo-list).
+> Start with the [quick test](#10-quick-start). Open items: no `LICENSE` file yet; results are published on separate branches (see section 8).
 
 ## Table of contents
 
@@ -16,8 +16,7 @@ pipeline that runs in Google Colab and can be developed on any laptop.
 8. [Results](#8-results) | 9. [Installation](#9-installation) | 10. [Quick Start](#10-quick-start) | 11. [Usage](#11-usage) |
 12. [Configuration](#12-configuration) | 13. [Reproducibility](#13-reproducibility) | 14. [Testing and Code Quality](#14-testing-and-code-quality) |
 15. [Troubleshooting and FAQ](#15-troubleshooting-and-faq) | 16. [Roadmap and Known Limitations](#16-roadmap-and-known-limitations) |
-17. [Contributing](#17-contributing) | 18. [License](#18-license) | 19. [Citation](#19-citation) | 20. [References](#20-references) |
-21. [Acknowledgements and Contact](#21-acknowledgements-and-contact) | [TODO list](#todo-list)
+20. [References](#20-references)
 
 ---
 
@@ -76,12 +75,15 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ## 3. Repository Structure
 
 ```text
-README.md  CONTRIBUTING.md  .gitignore
+README.md  CONTRIBUTING.md
+requirements.txt  pytest.ini     root-level shortcuts: `pip install -r requirements.txt` and `python -m pytest` work from here
+.gitignore  .gitattributes       keep data/weights/results out of git; consistent line endings on Windows/macOS/Linux
 .github/                 CI workflow (tests.yml) and pull request template
-docs/                    ARCHITECTURE.md, HYPERPARAMETERS.md, USAGE.md; 01_/02_ are early design notes (partly outdated)
+docs/                    ARCHITECTURE.md, HYPERPARAMETERS.md, USAGE.md, FACTS_LEDGER.md; 01_/02_ are early design notes (partly outdated)
 xoftr/
   xoftr_pipeline.ipynb   Colab notebook, one cell per step
-  steps/                 00-07 single-purpose steps, 10-17 ablation, final, report steps
+  steps/                 00-07 single-purpose steps, 10-18 ablation, final, report and export steps
+  check_setup.py         checks Python, packages, GPU, weights, dataset and free disk space, and says how to fix problems
   status.py  run_all.py  bootstrap.py  run.py (legacy)
   config.json            defaults; step 0 writes local_config.json
   requirements.txt  pytest.ini  THIRD_PARTY.md  VERIFICATION.md
@@ -198,7 +200,7 @@ a CUDA GPU for real runs (Colab L4 intended). The HotSight `Data/` folder (about
 ```python
 from google.colab import drive
 drive.mount("/content/drive")
-!git clone --branch claude/laughing-feynman-fymle4 --single-branch https://github.com/Jaideep3020/WILDFIRE-DETECTION-SYSTEM.git /content/drive/MyDrive/WILDFIRE-DETECTION-SYSTEM
+!git clone https://github.com/Jaideep3020/WILDFIRE-DETECTION-SYSTEM.git /content/drive/MyDrive/WILDFIRE-DETECTION-SYSTEM
 %cd /content/drive/MyDrive/WILDFIRE-DETECTION-SYSTEM/xoftr
 WORKSPACE = "/content/drive/MyDrive/<your-folder>"   # holds HotSightDataset/ and weights_xoftr_640.ckpt
 !mkdir -p weights && cp {WORKSPACE}/weights_xoftr_640.ckpt weights/
@@ -208,16 +210,21 @@ WORKSPACE = "/content/drive/MyDrive/<your-folder>"   # holds HotSightDataset/ an
 **Laptop (Linux/macOS shown; Windows: `.venv\Scripts\Activate.ps1`):**
 
 ```bash
-git clone --branch claude/laughing-feynman-fymle4 https://github.com/Jaideep3020/WILDFIRE-DETECTION-SYSTEM.git
+git clone https://github.com/Jaideep3020/WILDFIRE-DETECTION-SYSTEM.git
 cd WILDFIRE-DETECTION-SYSTEM
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu   # or the CUDA build from pytorch.org
-pip install -r xoftr/requirements.txt
-cd xoftr && python -m pytest -q
+pip install -r requirements.txt
+python xoftr/check_setup.py --workspace workspace      # shows what is ready and how to fix what is not
+python -m pytest -q                                    # runs from the repository root
 ```
 
-**Verify.** `bootstrap.py` should leave `weights/mit_b0_imagenet.pth` and `weights/mit_b2_imagenet.pth`; `python -m pytest -q` should report `19 passed, 1 skipped`
-(the skipped test needs `weights/weights_xoftr_640.ckpt`). Without a GPU you can run the tests and tiny checks only.
+(GitHub's default branch is the code branch, so a plain `git clone` is enough.) A fresh clone is about a few MB: data, weights and results are not in git.
+Real steps run from the `xoftr/` folder (`cd xoftr`).
+
+**Verify.** `python xoftr/check_setup.py` prints `[ok]`, `[warn]` or `[fail]` per item with a fix line; `bootstrap.py` leaves `weights/mit_b0_imagenet.pth` and
+`weights/mit_b2_imagenet.pth`; `python -m pytest -q` should report `19 passed, 1 skipped` (the skipped test needs `weights/weights_xoftr_640.ckpt`).
+Without a GPU you can run the tests and tiny checks only.
 
 ---
 

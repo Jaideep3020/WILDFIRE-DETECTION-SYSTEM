@@ -1,0 +1,3 @@
+# Convenience entry point so `pip install -r requirements.txt` works from the repository root.
+# PyTorch / torchvision are NOT included: install them first from https://pytorch.org/get-started/locally/
+-r xoftr/requirements.txt
