@@ -19,6 +19,9 @@ HotSightDataset/
 HotSight_local/
 workspace/
 results*/
+# ...but the values-only export made by steps/18_export_results.py is meant to be committed
+!published_results/
+!published_results/**
 cache/
 Data/
 
