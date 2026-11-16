@@ -1,0 +1,9 @@
+{
+  "source_folder": "results_quicktest",
+  "exported": "2026-11-16 21:47:34",
+  "code_version": "f731945",
+  "files": 269,
+  "megabytes": 9.59,
+  "skipped_large": [],
+  "not_copied": "checkpoints, matches, matching_pairs/, preprocessed/, match_cache/, full predictions"
+}

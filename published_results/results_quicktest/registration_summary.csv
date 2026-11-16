@@ -1,0 +1,2 @@
+split,method,weights,clahe,frames,accepted,accepted_without_fallback,fallback_to_supplied,rejected_sync_gap,median_inliers,median_disagreement_with_supplied_px,p90_disagreement_with_supplied_px
+graminoid,xoftr,finetuned,False,951,65,65,0,13,821.0,1.5103910565376282,141.39620971679688

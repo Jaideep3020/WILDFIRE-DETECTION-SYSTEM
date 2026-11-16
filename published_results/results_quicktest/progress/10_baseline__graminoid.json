@@ -1,0 +1,19 @@
+{
+  "step": "10_baseline",
+  "split": "graminoid",
+  "status": "done",
+  "started": "2026-11-16 16:51:51",
+  "finished": "2026-11-16 17:08:08",
+  "code_version": "0483701",
+  "info": {
+    "stage": "all"
+  },
+  "items": {
+    "graminoid_rgb_provided_b0_color": {
+      "status": "done",
+      "detail": "val mIoU 0.2984222990442772",
+      "time": "2026-11-16 17:08:08"
+    }
+  },
+  "updated": "2026-11-16 17:08:08"
+}

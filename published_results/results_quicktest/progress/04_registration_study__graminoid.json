@@ -1,0 +1,19 @@
+{
+  "step": "04_registration_study",
+  "split": "graminoid",
+  "status": "done",
+  "started": "2026-11-16 16:38:30",
+  "finished": "2026-11-16 16:51:48",
+  "code_version": "0483701",
+  "info": {
+    "variants": 1
+  },
+  "items": {
+    "xoftr/finetuned": {
+      "status": "done",
+      "detail": "{'frames': 951, 'accepted': 65, 'accepted_without_fallback': 65, 'fallback_to_supplied': 0, 'rejected_sync_gap': 13, 'median_inliers': 821.0, 'median_disagreement_with_supplied_px': 1.5103910565376282, 'p90_disagreement_with_supplied_px': 141.39620971679688}",
+      "time": "2026-11-16 16:51:48"
+    }
+  },
+  "updated": "2026-11-16 16:51:48"
+}

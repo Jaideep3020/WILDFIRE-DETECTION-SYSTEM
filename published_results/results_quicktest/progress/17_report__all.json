@@ -1,0 +1,17 @@
+{
+  "step": "17_report",
+  "split": "all",
+  "status": "done",
+  "started": "2026-11-16 21:47:11",
+  "finished": "2026-11-16 21:47:12",
+  "code_version": "f731945",
+  "info": {},
+  "items": {
+    "tables": {
+      "status": "done",
+      "detail": "6 runs, 24 robustness rows",
+      "time": "2026-11-16 21:47:12"
+    }
+  },
+  "updated": "2026-11-16 21:47:12"
+}

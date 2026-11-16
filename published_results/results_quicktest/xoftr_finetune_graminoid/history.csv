@@ -1,0 +1,3 @@
+epoch,train_loss,coarse,fine,sub,val_disagreement_px,val_median_px,val_accept_rate,selected
+0,,,,,50.0,50.0,0.0,True
+1,2.222589215407005,3.2097732974932742,1.3030059022399096,5.67001960426569,47.56562796537427,50.0,0.07246376811594203,True

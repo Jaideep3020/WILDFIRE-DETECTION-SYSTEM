@@ -1,0 +1,19 @@
+{
+  "step": "03_finetune_xoftr",
+  "split": "graminoid",
+  "status": "done",
+  "started": "2026-11-16 16:35:39",
+  "finished": "2026-11-16 16:38:22",
+  "code_version": "0483701",
+  "info": {
+    "epochs": 1
+  },
+  "items": {
+    "finetune": {
+      "status": "done",
+      "detail": "/content/drive/MyDrive/Stego-Chaos/XOFTR/results_quicktest/xoftr_finetune_graminoid/best.ckpt",
+      "time": "2026-11-16 16:38:22"
+    }
+  },
+  "updated": "2026-11-16 16:38:22"
+}
