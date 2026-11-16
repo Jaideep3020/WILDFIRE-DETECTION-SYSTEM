@@ -1,0 +1,19 @@
+{
+  "step": "02_match_pairs",
+  "split": "graminoid",
+  "status": "done",
+  "started": "2026-11-16 15:57:19",
+  "finished": "2026-11-16 16:35:33",
+  "code_version": "0483701",
+  "info": {
+    "weights": "pretrained"
+  },
+  "items": {
+    "matching": {
+      "status": "done",
+      "detail": "{'frames': 951, 'accepted': 50, 'accepted_without_fallback': 50, 'fallback_to_supplied': 0, 'rejected_sync_gap': 13, 'median_inliers': 457.0, 'median_disagreement_with_supplied_px': 923.5065612792969, 'p90_disagreement_with_supplied_px': 1651.6199951171875}",
+      "time": "2026-11-16 16:35:33"
+    }
+  },
+  "updated": "2026-11-16 16:35:33"
+}

@@ -1,0 +1,49 @@
+time,step,split,event,detail
+2026-11-16 13:02:41,01_data,graminoid,start,"{'source': '', 'local': '/content/drive/MyDrive/Stego-Chaos/XOFTR/HotSightDataset'}"
+2026-11-16 13:02:41,01_data,graminoid,item_done,copy /content/drive/MyDrive/Stego-Chaos/XOFTR/HotSightDataset
+2026-11-16 14:02:46,01_data,graminoid,item_done,audit 951 pairs; /content/hotsight_cache/audit_graminoid.json
+2026-11-16 14:02:46,01_data,graminoid,done,
+2026-11-16 15:57:10,01_data,graminoid,start,"{'source': '', 'local': '/content/drive/MyDrive/Stego-Chaos/XOFTR/HotSightDataset'}"
+2026-11-16 15:57:10,01_data,graminoid,item_done,copy /content/drive/MyDrive/Stego-Chaos/XOFTR/HotSightDataset
+2026-11-16 15:57:14,01_data,graminoid,item_done,audit reused the saved audit (use --force to redo it)
+2026-11-16 15:57:14,01_data,graminoid,done,
+2026-11-16 15:57:19,02_match_pairs,graminoid,start,{'weights': 'pretrained'}
+2026-11-16 16:35:33,02_match_pairs,graminoid,item_done,"matching {'frames': 951, 'accepted': 50, 'accepted_without_fallback': 50, 'fallback_to_supplied': 0, 'rejected_sync_gap': 13, 'median_inliers': 457.0, 'median_disagreement_with_supplied_px': 923.5065612792969, 'p90_disagreement_with_supplied_px': 1651.6199951171875}"
+2026-11-16 16:35:33,02_match_pairs,graminoid,done,
+2026-11-16 16:35:39,03_finetune_xoftr,graminoid,start,{'epochs': 1}
+2026-11-16 16:38:22,03_finetune_xoftr,graminoid,item_done,finetune /content/drive/MyDrive/Stego-Chaos/XOFTR/results_quicktest/xoftr_finetune_graminoid/best.ckpt
+2026-11-16 16:38:22,03_finetune_xoftr,graminoid,done,
+2026-11-16 16:38:30,04_registration_study,graminoid,start,{'variants': 1}
+2026-11-16 16:51:48,04_registration_study,graminoid,item_done,"xoftr/finetuned {'frames': 951, 'accepted': 65, 'accepted_without_fallback': 65, 'fallback_to_supplied': 0, 'rejected_sync_gap': 13, 'median_inliers': 821.0, 'median_disagreement_with_supplied_px': 1.5103910565376282, 'p90_disagreement_with_supplied_px': 141.39620971679688}"
+2026-11-16 16:51:48,04_registration_study,graminoid,done,
+2026-11-16 16:51:51,10_baseline,graminoid,start,{'stage': 'all'}
+2026-11-16 17:08:08,10_baseline,graminoid,item_done,graminoid_rgb_provided_b0_color val mIoU 0.2984222990442772
+2026-11-16 17:08:08,10_baseline,graminoid,done,
+2026-11-16 17:08:12,11_ablation_fusion,graminoid,start,"{'stage': 'all', 'variants': 2}"
+2026-11-16 17:08:12,11_ablation_fusion,graminoid,item_done,graminoid_rgb_provided_b0_color val mIoU 0.2984222990442772
+2026-11-16 17:18:06,11_ablation_fusion,graminoid,item_done,graminoid_cmx_gated_provided_b0_color val mIoU 0.34841045773911195
+2026-11-16 17:18:06,11_ablation_fusion,graminoid,done,
+2026-11-16 17:18:09,12_ablation_registration,graminoid,start,"{'stage': 'all', 'variants': 1}"
+2026-11-16 17:39:44,12_ablation_registration,graminoid,item_done,graminoid_cmx_gated_xoftr_fallback_b0_color_weightsfinetuned val mIoU 0.3399642077875709
+2026-11-16 17:39:44,12_ablation_registration,graminoid,done,
+2026-11-16 17:39:47,13_ablation_preprocessing,graminoid,start,{'stage': 'all'}
+2026-11-16 17:50:04,13_ablation_preprocessing,graminoid,item_done,graminoid_cmx_gated_provided_b0_gray_clahe val mIoU 0.34955482649336694
+2026-11-16 17:50:05,13_ablation_preprocessing,graminoid,done,
+2026-11-16 17:50:08,14_ablation_regularization,graminoid,start,{'stage': 'all'}
+2026-11-16 18:00:02,14_ablation_regularization,graminoid,item_done,graminoid_cmx_gated_provided_b0_gray_clahe_thermal_dropout0p0 val mIoU 0.3448147935084016
+2026-11-16 18:09:49,14_ablation_regularization,graminoid,item_done,graminoid_cmx_gated_provided_b0_gray_clahe_rgb_corruption_probability0p0 val mIoU 0.3265686633043151
+2026-11-16 18:09:49,14_ablation_regularization,graminoid,done,
+2026-11-16 18:09:56,15_final_runs,graminoid,start,{'winner': 'graminoid_cmx_gated_provided_b0_gray_clahe'}
+2026-11-16 18:25:28,15_final_runs,graminoid,item_done,baseline:graminoid_rgb_provided_b0_color val mIoU 0.2984222990442772
+2026-11-16 18:42:57,15_final_runs,graminoid,item_done,final:graminoid_cmx_gated_provided_b0_gray_clahe val mIoU 0.34955482649336694
+2026-11-16 18:42:57,15_final_runs,graminoid,done,
+2026-11-16 18:43:00,16_final_robustness,graminoid,start,{}
+2026-11-16 19:46:06,16_final_robustness,graminoid,item_done,graminoid_rgb_provided_b0_color all corruptions
+2026-11-16 21:08:14,16_final_robustness,graminoid,item_done,graminoid_cmx_gated_provided_b0_gray_clahe all corruptions
+2026-11-16 21:08:14,16_final_robustness,graminoid,done,
+2026-11-16 21:08:17,17_report,all,start,{}
+2026-11-16 21:08:17,17_report,all,item_done,"tables 6 runs, 24 robustness rows"
+2026-11-16 21:08:17,17_report,all,done,
+2026-11-16 21:47:11,17_report,all,start,{}
+2026-11-16 21:47:12,17_report,all,item_done,"tables 6 runs, 24 robustness rows"
+2026-11-16 21:47:12,17_report,all,done,

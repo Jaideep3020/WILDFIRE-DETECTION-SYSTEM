@@ -1,0 +1,5 @@
+{
+  "selected_epoch": 1,
+  "best_val_disagreement_px": 47.56562796537427,
+  "note": "epoch 0 = pretrained weights; selected by validation agreement with the supplied homography"
+}
