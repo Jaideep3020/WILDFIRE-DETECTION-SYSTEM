@@ -152,9 +152,15 @@ def write_csv(path, rows):
 def ensure_manifest(cfg):
     """The audited manifest lives on the Colab disk, so it is gone after a runtime reset."""
     manifest = Path(cfg["cache_root"]) / f"manifest_{cfg['split']}.json"
+    saved = Path(cfg["output_root"]) / "manifests" / f"manifest_{cfg['split']}.json"
+    if not manifest.exists() and saved.exists():
+        records = read_json(saved)
+        if records and Path(records[0]["rgb"]).is_file():   # data still reachable at the audited location
+            write_json(manifest, records)
+            print(f"Restored the audited manifest from {saved} (no re-audit needed)")
     if not manifest.exists():
         raise SystemExit(f"[missing] {manifest}\nRun first:  python steps/01_data.py --split {cfg['split']}\n"
-                         "(the local copy and cache are erased whenever the Colab runtime resets)")
+                         "(it audits the data once; with data read from Drive this is saved and restored automatically)")
 
 
 def prepare(cfg):
