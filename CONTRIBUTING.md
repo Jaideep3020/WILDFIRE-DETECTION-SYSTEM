@@ -1,6 +1,6 @@
 # Contributing and working on this repository
 
-This guide is for you (or anyone working on the project) from any machine. Setup is in the [README](README.md#9-installation); `python xoftr/check_setup.py` checks a new machine.
+This guide is for you (or anyone working on the project) from any machine. Setup is in the [README](README.md#4-setup); `python xoftr/check_setup.py` checks a new machine.
 
 ## Principles
 - **Git holds code only.** Never commit the dataset, model weights/checkpoints, results, caches, `local_config.json`,
