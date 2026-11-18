@@ -119,41 +119,15 @@ class WildfireCMX(nn.Module):
         return outputs
 
 
-def segmentation_loss(logits, target, class_weights, dice_weight, loss="ce", focal_gamma=2.0,
-                      tversky_weight=0.0, tversky_alpha=0.3, tversky_beta=0.7):
-    """Pixel loss + optional Dice and Tversky terms.
-
-    loss: "ce" (cross-entropy) or "focal" (cross-entropy scaled by (1-p_true)^gamma, focuses on hard pixels).
-    class_weights: tensor or None (None = unweighted).
-    Tversky is computed on the two fire classes (Active, Smoldering); tversky_beta > tversky_alpha
-    penalises missed fire (false negatives) more than false alarms, which favours recall.
-    """
+def segmentation_loss(logits, target, class_weights, dice_weight):
     valid = target != 255
     if not valid.any():
         return logits.sum() * 0
-    if loss == "focal":
-        log_p = F.log_softmax(logits, 1)
-        safe = target.masked_fill(~valid, 0)
-        log_pt = log_p.gather(1, safe[:, None])[:, 0]
-        weight = class_weights[safe] if class_weights is not None else torch.ones_like(log_pt)
-        weight = weight * valid
-        term = -weight * (1 - log_pt.exp()).pow(focal_gamma) * log_pt
-        pixel = term.sum() / weight.sum().clamp_min(1e-6)
-    else:
-        pixel = F.cross_entropy(logits, target, weight=class_weights, ignore_index=255)
-    total = pixel
-    if dice_weight or tversky_weight:
-        probabilities = logits.softmax(1)
-        onehot = F.one_hot(target.masked_fill(~valid, 0), 5).permute(0, 3, 1, 2).float()
-        mask = valid[:, None]
-        tp = (probabilities * onehot * mask).sum((0, 2, 3))
-        if dice_weight:
-            denom = ((probabilities + onehot) * mask).sum((0, 2, 3))
-            dice = (2 * tp + 1e-6) / (denom + 1e-6)
-            total = total + dice_weight * (1 - dice.mean())
-        if tversky_weight:
-            fp = (probabilities * (1 - onehot) * mask).sum((0, 2, 3))
-            fn = ((1 - probabilities) * onehot * mask).sum((0, 2, 3))
-            tversky = (tp + 1e-6) / (tp + tversky_alpha * fp + tversky_beta * fn + 1e-6)
-            total = total + tversky_weight * (1 - tversky[:2].mean())
-    return total
+    ce = F.cross_entropy(logits, target, weight=class_weights, ignore_index=255)
+    probabilities = logits.softmax(1)
+    onehot = F.one_hot(target.masked_fill(~valid, 0), 5).permute(0, 3, 1, 2).float()
+    mask = valid[:, None]
+    intersection = (probabilities * onehot * mask).sum((0, 2, 3))
+    denom = ((probabilities + onehot) * mask).sum((0, 2, 3))
+    dice = (2 * intersection + 1e-6) / (denom + 1e-6)
+    return ce + dice_weight * (1 - dice.mean())
