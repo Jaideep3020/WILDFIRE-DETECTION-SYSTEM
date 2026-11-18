@@ -6,7 +6,7 @@ Each study is its own folder with its own script and README. Studies run **one a
 
 | Study | Folder | Status |
 |---|---|---|
-| A1 | [`A1_baseline/`](A1_baseline/README.md): vanilla RGB-only baseline, vanilla RGB+thermal, XoFTR matching pairs | **available** |
+| A1 | [`A1_baseline/`](A1_baseline/README.md): vanilla RGB-only baseline, vanilla RGB+thermal, XoFTR matching pairs | **done**: [results](A1_baseline/results/RESULTS.md) |
 | A2 | Training hyperparameters (learning rate, batch size, crop size) | planned, written after A1's results are reviewed |
 | A3 | Loss and class imbalance for recall (class weights, Dice, focal, Tversky, fire-centred crops) | planned |
 | A4 | Pre-processing (thermal representation, working resolution) | planned |

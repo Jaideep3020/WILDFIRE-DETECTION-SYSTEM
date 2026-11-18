@@ -22,6 +22,9 @@ results*/
 # ...but the values-only export made by steps/18_export_results.py is meant to be committed
 !published_results/
 !published_results/**
+# ...and so are the values-only results each ablation study exports (ablations/<study>/results/)
+!xoftr/ablations/*/results/
+!xoftr/ablations/*/results/**
 cache/
 Data/
 

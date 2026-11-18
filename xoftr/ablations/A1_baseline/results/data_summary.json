@@ -1,0 +1,53 @@
+{
+  "site_used_for_choices": "graminoid",
+  "images": {
+    "val": 69,
+    "train": 427,
+    "test": 455
+  },
+  "sites_per_split": {
+    "train": [
+      "Canopy"
+    ],
+    "val": [
+      "Canopy"
+    ],
+    "test": [
+      "Graminoid"
+    ]
+  },
+  "clips_per_split": {
+    "train": 17,
+    "val": 4,
+    "test": 17
+  },
+  "rgb_size_wxh": [
+    "2688x1512"
+  ],
+  "thermal_size_wxh": [
+    "640x360"
+  ],
+  "class_share_percent": {
+    "train": {
+      "active": 1.803,
+      "smoldering": 11.263,
+      "warm": 12.377,
+      "background": 72.591,
+      "unknown": 1.965
+    },
+    "val": {
+      "active": 1.152,
+      "smoldering": 3.237,
+      "warm": 1.378,
+      "background": 93.644,
+      "unknown": 0.589
+    },
+    "test": {
+      "active": 3.737,
+      "smoldering": 16.168,
+      "warm": 33.937,
+      "background": 40.935,
+      "unknown": 5.224
+    }
+  }
+}
