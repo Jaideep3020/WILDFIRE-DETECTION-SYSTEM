@@ -16,8 +16,7 @@ This guide is for you (or anyone working on the project) from any machine. Setup
    explaining why. Examples: `Add pooled homography registration`, `Fix tiled inference at image borders`.
 4. Run the tests. Run the relevant step scripts if you touched pipeline behaviour (the quick test in the README).
 5. Push the branch and open a pull request using the template; CI (`.github/workflows/tests.yml`) runs the tests on CPU.
-6. Merge when green. The only branch at the time of writing is `claude/laughing-feynman-fymle4`; creating a `main` branch for
-   stable releases and merging into it through pull requests is recommended.
+6. Merge into `main` (the default branch) through a pull request when CI is green.
 
 ## Reproducibility
 - Record the commit used for a result: every `progress/*.json` file stores `code_version` (the short git commit).

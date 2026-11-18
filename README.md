@@ -3,7 +3,7 @@
 XoFTR cross-modal alignment, CMX-style RGB-thermal fusion and SegFormer (MiT) segmentation, built as a step-by-step research
 pipeline that runs in Google Colab and can be developed on any laptop.
 
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Jaideep3020/WILDFIRE-DETECTION-SYSTEM/blob/claude/laughing-feynman-fymle4/xoftr/xoftr_pipeline.ipynb)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Jaideep3020/WILDFIRE-DETECTION-SYSTEM/blob/main/xoftr/xoftr_pipeline.ipynb)
 
 > **Status.** Verified on small synthetic data on CPU (21 tests: 20 pass, 1 needs the real XoFTR checkpoint). Run in Colab on a GPU with
 > the real HotSight data: the quick test only (see [section 11](#11-results)). **Treat any score as preliminary**: the table in section 11 may still hold
@@ -104,7 +104,7 @@ xoftr/
 weights and checkpoints, caches, `local_config.json` and the full results folder are **not** in git (`.gitignore`). Results are published as numbers
 only, in `published_results/` (section 12).
 
-**Branches.** GitHub's default branch is the code branch (`claude/laughing-feynman-fymle4`), so a plain `git clone` gets the code. Results are
+**Branches.** GitHub's default branch is `main`, so a plain `git clone` gets the code. Results are
 pushed on separate `results/...` branches and merged by pull request. Contribution conventions are in [CONTRIBUTING.md](CONTRIBUTING.md):
 feature branches, small commits, tests must pass before pushing, nothing secret or large in git.
 
