@@ -79,6 +79,7 @@ def evaluate(cfg, records, checkpoint=None, split=None, corruption="none", sever
     if calibration is not None and calibration.get("checkpoint_sha256") != file_sha(checkpoint):
         raise ValueError("Alarm thresholds belong to a different checkpoint. Rerun calibrate.")
     thresholds = calibration["thresholds"] if calibration is not None else {}
+    active_threshold = cfg["evaluation"].get("active_threshold")
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
     for record in tqdm(selected, desc=f"Evaluate {label}"):
@@ -99,6 +100,8 @@ def evaluate(cfg, records, checkpoint=None, split=None, corruption="none", sever
         probs = np.stack([cv2.resize(p, (width, height), interpolation=cv2.INTER_LINEAR) for p in small])
         probs /= np.maximum(probs.sum(0, keepdims=True), 1e-8)
         pred = probs.argmax(0).astype(np.uint8)
+        if active_threshold is not None:   # recall-oriented rule: Active wherever its probability reaches the threshold
+            pred[probs[0] >= active_threshold] = 0
         truth = read_mask(record["mask"], height, width)
         cm = confusion_matrix(truth, pred)
         full_cm += cm
@@ -160,6 +163,7 @@ def evaluate(cfg, records, checkpoint=None, split=None, corruption="none", sever
               "alarm_thresholds": {n: thresholds.get(n, cfg["evaluation"]["alarm_probability"]) for n in CLASSES[:2]},
               "threshold_source": "validation calibration" if calibration is not None else "configured default; not calibrated",
               "frame_detection": {n: binary_summary(m) for n, m in frame_cm.items()},
+              "active_threshold": active_threshold,
               "notes": ["No test labels influence prediction or thresholds.",
                         "Dice and pixel F1 are equivalent under the same aggregation.",
                         "Entropy is an uncertainty heuristic, not calibrated correctness probability.",
