@@ -5,9 +5,9 @@ pipeline that runs in Google Colab and can be developed on any laptop.
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Jaideep3020/WILDFIRE-DETECTION-SYSTEM/blob/claude/laughing-feynman-fymle4/xoftr/xoftr_pipeline.ipynb)
 
-> **Status.** Verified on small synthetic data on CPU (21 tests: 20 pass, 1 needs the real XoFTR checkpoint). Run in Colab on a GPU with
-> the real HotSight data: the quick test only (see [section 11](#11-results)). **Treat any score as preliminary**: the table in section 11 may still hold
-> 1-epoch quick-test numbers. Each experiment uses one random seed. No `LICENSE` file exists yet.
+> **Status.** The vanilla baseline (study A1) has been run on the real HotSight data on a GPU (15 epochs, graminoid split). Results are in
+> [section 11.1](#111-baseline-results-study-a1-full-run). The remaining ablation studies have not run yet. Each experiment uses one random seed,
+> so treat the scores as preliminary. No `LICENSE` file exists yet.
 
 ## Contents
 
@@ -433,6 +433,20 @@ Every run is compared with the baseline through `delta_*_vs_baseline` columns in
 Steps 12 and 13 vary the best model that uses thermal (an RGB-only winner has nothing to align or pre-process). The sequence is not a full grid, and an identical variant (for example `rgb` + MiT-B0 equals the baseline) is listed once.
 Run folders are named `<split>_<model>_<registration>_<b0|b2>_<thermal_repr>` plus extra settings, e.g. `graminoid_cmx_gated_xoftr_fallback_b0_color_weightsfinetuned`.
 
+### 9.3 Step-by-step ablation studies (`xoftr/ablations/`)
+The newer, step-by-step route runs **one study at a time**. It starts from a vanilla baseline with no special techniques. Each study starts from the setting the previous one carried forward and adds one kind of change. The main metric is **Active-fire recall**, always shown next to Active precision, mIoU and Dice. Each study has its own folder, script, README and results.
+
+| Study | What it tests | Status |
+|---|---|---|
+| [A1](xoftr/ablations/A1_baseline/README.md) | Vanilla RGB-only baseline, vanilla RGB + thermal, XoFTR matching pairs | done ([results](#111-baseline-results-study-a1-full-run)) |
+| A2–A9 | Hyperparameters, loss and imbalance for recall, pre-processing, fusion, alignment, robustness training, encoder size, alarm threshold | planned, added one at a time ([overview](xoftr/ablations/README.md)) |
+
+Run A1 from `xoftr/` after steps 0 and 1:
+```bash
+python ablations/A1_baseline/run.py              # matching pairs + both vanilla runs; writes <results>/studies/A1_baseline/
+python ablations/A1_baseline/export_results.py   # copies the values into ablations/A1_baseline/results/ for committing
+```
+
 ---
 
 ## 10. Validation, testing and evaluation
@@ -473,8 +487,23 @@ holding alignment fixed; these are stress tests, not evidence about real smoke.
 
 ## 11. Results
 
-One summary table: the final model and the baseline on each held-out site (RGB-only MiT-B0 is the baseline; `ABLATION_REPORT.md` explains how every variant differs). It is **generated from real results** by `steps/18_export_results.py`
-and replaced each time you run it. **If the Source line below names `results_quicktest`, these are quick-test numbers (1 epoch per model), not meaningful scores.** All entries are single runs.
+### 11.1 Baseline results (study A1, full run)
+
+The vanilla baseline from [study A1](xoftr/ablations/A1_baseline/README.md). Training and validation use the Canopy site; test uses the held-out Graminoid site (`graminoid` split file). 15 epochs per model, batch size 4, on an RTX 4060. Vanilla means MiT-B0, unweighted cross-entropy, random crops and flips only, no thermal dropout or RGB corruption, colour thermal, and the dataset's homography. Single runs, one seed.
+
+| Model | Val Active recall | Val Active precision | Val Active F1/Dice | Val mIoU | Val missed fire frames | Test Active recall | Test Active precision | Test Active F1/Dice | Test mIoU | Test missed fire frames |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **Baseline: RGB only** | 0.7835 | 0.5940 | 0.6757 | 0.3872 | 17.9% | **0.3840** | 0.6541 | 0.4839 | 0.2508 | 5.0% |
+| Vanilla RGB + thermal (stacked) | 0.7439 | 0.5840 | 0.6543 | 0.3864 | 7.5% | **0.4020** | 0.6295 | 0.4906 | 0.2804 | 6.6% |
+
+- **Main finding:** Active-fire recall falls from about 0.75–0.78 on validation to about 0.38–0.40 on the unseen test site, so most Active-fire pixels on the new site are missed. The next studies target this gap.
+- **Thermal with no tricks:** on test, it adds +0.018 Active recall and +0.030 mIoU. On validation it misses fire in far fewer images (7.5% vs 17.9%), though its pixel recall is slightly lower.
+- **XoFTR matching (pretrained):** accepted 51 of 951 pairs, with a median disagreement of 913 px from the dataset's homography. Alignment needs attention before XoFTR is used.
+- **Full numbers:** [`xoftr/ablations/A1_baseline/results/RESULTS.md`](xoftr/ablations/A1_baseline/results/RESULTS.md) has per-class scores, frame-level detection, training curves, the data split and the exact settings.
+
+### 11.2 Earlier quick test (one-shot pipeline, 1 epoch)
+
+The table below comes from the older one-shot pipeline (`steps/10`–`17`), exported by `steps/18_export_results.py`, which replaces it on each run. **If the Source line names `results_quicktest`, these are 1-epoch quick-test numbers, not meaningful scores.**
 
 <!-- RESULTS:START -->
 | Run | Split | Role | Model | Encoder | Alignment | Val mIoU | Test mIoU | Test macro-F1 | Active IoU | Smoldering IoU | Δ test mIoU vs baseline |
