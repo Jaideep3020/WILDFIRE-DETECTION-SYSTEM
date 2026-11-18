@@ -112,6 +112,8 @@ feature branches, small commits, tests must pass before pushing, nothing secret 
 
 ## 4. Setup
 
+For a local Windows setup and folder layout, see [the Windows guide](docs/LOCAL_WINDOWS_SETUP.md).
+
 ### 4.1 What you need
 
 | Need | Details |
