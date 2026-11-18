@@ -6,7 +6,8 @@ pipeline that runs in Google Colab and can be developed on any laptop.
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Jaideep3020/WILDFIRE-DETECTION-SYSTEM/blob/main/xoftr/xoftr_pipeline.ipynb)
 
 > **Status.** The vanilla baseline (study A1) has been run on the real HotSight data on a GPU (15 epochs, graminoid split). Results are in
-> [section 11.1](#111-baseline-results-study-a1-full-run). The remaining ablation studies have not run yet. Each experiment uses one random seed,
+> [section 11.1](#111-baseline-results-study-a1-full-run), with a re-analysis and a synthetic-smoke test in section 11.2. Study A2 (robust detection
+> under smoke and low visibility) is built and checked on the real data, but not trained yet (section 11.3). Each experiment uses one random seed,
 > so treat the scores as preliminary. No `LICENSE` file exists yet.
 
 ## Contents
@@ -507,10 +508,42 @@ The vanilla baseline from [study A1](xoftr/ablations/A1_baseline/README.md). Tra
 
 - **Main finding:** Active-fire recall falls from about 0.75–0.78 on validation to about 0.38–0.40 on the unseen test site, so most Active-fire pixels on the new site are missed. The next studies target this gap.
 - **Thermal with no tricks:** on test, it adds +0.018 Active recall and +0.030 mIoU. On validation it misses fire in far fewer images (7.5% vs 17.9%), though its pixel recall is slightly lower.
-- **XoFTR matching (pretrained):** accepted 51 of 951 pairs, with a median disagreement of 913 px from the dataset's homography. Alignment needs attention before XoFTR is used.
+- **XoFTR matching (pretrained):** accepted 51 of 951 pairs. On those it agrees with the dataset's homography within 1.7 px. The 913 px figure in the export is the median over rejected fits too, so it's misleading.
 - **Full numbers:** [`xoftr/ablations/A1_baseline/results/RESULTS.md`](xoftr/ablations/A1_baseline/results/RESULTS.md) has per-class scores, frame-level detection, training curves, the data split and the exact settings.
 
-### 11.2 Earlier quick test (one-shot pipeline, 1 epoch)
+### 11.2 A1 re-analysis and synthetic-smoke test (no retraining)
+
+From the exported A1 values ([`REANALYSIS.md`](xoftr/ablations/A1_baseline/results/REANALYSIS.md)) and the A1 checkpoints scored with synthetic smoke on the RGB image ([`SMOKE.md`](xoftr/ablations/A1_baseline/results/smoke/SMOKE.md)):
+
+| Finding | Evidence |
+|---|---|
+| Fires are noticed but drawn too small | Test frame recall about 95%, pixel recall about 40% |
+| A recall-oriented alarm threshold is the cheapest gain | Chosen on validation, it raises test pixel recall from about 0.36 to 0.54–0.59 (precision about 0.4) |
+| Validation is noisy | Validation recall varies ±0.012–0.017 between late epochs; gaps under about 0.03 are noise |
+| **Naive fusion is not smoke-robust** | Test Active recall, clean → smoke 0.8: RGB 0.38 → 0.27, **RGB + thermal 0.40 → 0.23**. Frame recall: RGB 0.95 → 0.87, RGB + thermal 0.93 → 0.79 |
+
+Stacking thermal onto RGB doesn't make the model robust to smoke. It has to learn when to trust thermal, which is what A2 tests.
+
+### 11.3 Study A2: robust detection under smoke and low visibility (built, not trained yet)
+
+**Pipeline** ([README](xoftr/ablations/A2_smoke_aware_fusion/README.md)):
+- **Input:** RGB-only CLAHE; the thermal image is used as recorded.
+- **Alignment:** pooled XoFTR with a verified fallback to the manual homography.
+- **Training:** with smoke (exact opacity maps), low light and random scale.
+- **Fusion:** CMX with a per-pixel gate driven by a smoke-opacity head, which is supervised with the synthetic smoke.
+- **Detection:** an alarm threshold chosen for recall.
+
+**Checks on the real data:**
+- Pooled XoFTR aligns 147 of 951 frames (15%) itself, within 1.4 px of the manual fit, and keeps aligning under smoke (43–44 of 51 frames).
+- CLAHE before matching didn't help, so matching uses none.
+- Every pipeline-integrity check passed. One training step uses 3.0 GB of GPU memory.
+
+**Next:** the claim check (RGB reference vs proposed model):
+```bash
+python ablations/A2_smoke_aware_fusion/run.py --only rgb_ref proposed
+```
+
+### 11.4 Earlier quick test (one-shot pipeline, 1 epoch)
 
 The table below comes from the older one-shot pipeline (`steps/10`–`17`), exported by `steps/18_export_results.py`, which replaces it on each run. **If the Source line names `results_quicktest`, these are 1-epoch quick-test numbers, not meaningful scores.**
 
