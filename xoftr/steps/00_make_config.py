@@ -32,6 +32,8 @@ def main():
     p.add_argument("--quick", action="store_true")
     p.add_argument("--epochs", type=int, default=None)
     p.add_argument("--xoftr-epochs", type=int, default=None)
+    p.add_argument("--screen-epochs", type=int, default=None,
+                   help="epochs for each variant inside an ablation study (default 15; 1 with --quick)")
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument("--device", default=None, help="cuda or cpu (default: cuda if a GPU is available, else cpu)")
     p.add_argument("--out", default="local_config.json")
@@ -59,6 +61,7 @@ def main():
                output_root=str(workspace / (args.results_name or ("results_quicktest" if args.quick else "results"))))
     cfg["training"]["epochs"] = args.epochs if args.epochs else (1 if args.quick else 40)
     cfg["training"]["batch_size"] = args.batch_size
+    cfg["ladder"]["screen_epochs"] = args.screen_epochs if args.screen_epochs else (1 if args.quick else 15)
     cfg["xoftr_finetune"]["epochs"] = args.xoftr_epochs if args.xoftr_epochs else (1 if args.quick else 8)
     out = Path(args.out)
     out.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
@@ -70,7 +73,8 @@ def main():
     print(f"  results           : {cfg['output_root']}")
     print(f"  device            : {cfg['device']}" + ("  (CPU: fine for tests and small checks, far too slow for the full study)"
                                                       if cfg["device"] == "cpu" else ""))
-    print(f"  epochs            : segmentation {cfg['training']['epochs']}, XoFTR fine-tuning {cfg['xoftr_finetune']['epochs']}")
+    print(f"  epochs            : segmentation {cfg['training']['epochs']} (final runs), "
+          f"{cfg['ladder']['screen_epochs']} per ablation-study variant, XoFTR fine-tuning {cfg['xoftr_finetune']['epochs']}")
     ok = True
     if not (Path(dataset) / "Data" / "samples.csv").exists():
         print(f"  [!] {dataset}/Data/samples.csv not found - check --dataset-dir")

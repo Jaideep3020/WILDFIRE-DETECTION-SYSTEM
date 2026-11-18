@@ -33,7 +33,8 @@
     "patches_per_image": 4,
     "fire_crop_probability": 0.5,
     "num_workers": 4,
-    "thermal_repr": "color"
+    "thermal_repr": "color",
+    "flip": true
   },
   "model": {
     "name": "cmx_gated",
@@ -52,14 +53,21 @@
     "gradient_clip": 1.0,
     "thermal_dropout": 0.15,
     "rgb_corruption_probability": 0.25,
-    "early_stopping_patience": 8
+    "early_stopping_patience": 8,
+    "loss": "ce",
+    "class_weights": true,
+    "focal_gamma": 2.0,
+    "tversky_weight": 0.0,
+    "tversky_alpha": 0.3,
+    "tversky_beta": 0.7
   },
   "evaluation": {
     "split": "test",
     "save_probabilities": false,
     "save_overlays": true,
     "alarm_probability": 0.5,
-    "alarm_min_pixels": 16
+    "alarm_min_pixels": 16,
+    "active_threshold": null
   },
   "anomaly": {
     "enabled": false,
@@ -75,5 +83,22 @@
     "batch_size": 4,
     "learning_rate": 2e-05,
     "freeze_backbone_epochs": 2
+  },
+  "ladder": {
+    "screen_epochs": 15,
+    "min_recall_gain": 0.005,
+    "max_precision_drop": 0.05,
+    "max_miou_drop": 0.02,
+    "recall_target": 0.9,
+    "robust_val": [
+      [
+        "smoke",
+        0.6
+      ],
+      [
+        "fog",
+        0.4
+      ]
+    ]
   }
 }
