@@ -96,9 +96,7 @@ def train(cfg, records, resume=False):
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device_type=device.type, enabled=scaler.is_enabled()):
                 logits = model(batch["rgb"], batch["ir"], batch["valid"], batch["reliability"])
-                loss = segmentation_loss(logits.float(), batch["target"], weights, t["dice_weight"], loss=t.get("loss", "ce"),
-                                         focal_gamma=t.get("focal_gamma", 2.0), tversky_weight=t.get("tversky_weight", 0.0),
-                                         tversky_alpha=t.get("tversky_alpha", 0.3), tversky_beta=t.get("tversky_beta", 0.7))
+                loss = segmentation_loss(logits.float(), batch["target"], weights, t["dice_weight"])
             if not torch.isfinite(loss):
                 raise FloatingPointError("Non-finite loss; inspect inputs and configuration")
             scaler.scale(loss).backward()

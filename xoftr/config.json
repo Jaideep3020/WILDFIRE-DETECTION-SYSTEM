@@ -54,20 +54,14 @@
     "thermal_dropout": 0.15,
     "rgb_corruption_probability": 0.25,
     "early_stopping_patience": 8,
-    "loss": "ce",
-    "class_weights": true,
-    "focal_gamma": 2.0,
-    "tversky_weight": 0.0,
-    "tversky_alpha": 0.3,
-    "tversky_beta": 0.7
+    "class_weights": true
   },
   "evaluation": {
     "split": "test",
     "save_probabilities": false,
     "save_overlays": true,
     "alarm_probability": 0.5,
-    "alarm_min_pixels": 16,
-    "active_threshold": null
+    "alarm_min_pixels": 16
   },
   "anomaly": {
     "enabled": false,
@@ -84,21 +78,7 @@
     "learning_rate": 2e-05,
     "freeze_backbone_epochs": 2
   },
-  "ladder": {
-    "screen_epochs": 15,
-    "min_recall_gain": 0.005,
-    "max_precision_drop": 0.05,
-    "max_miou_drop": 0.02,
-    "recall_target": 0.9,
-    "robust_val": [
-      [
-        "smoke",
-        0.6
-      ],
-      [
-        "fog",
-        0.4
-      ]
-    ]
+  "studies": {
+    "epochs": 15
   }
 }
