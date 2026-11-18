@@ -438,13 +438,22 @@ The newer, step-by-step route runs **one study at a time**. It starts from a van
 
 | Study | What it tests | Status |
 |---|---|---|
-| [A1](xoftr/ablations/A1_baseline/README.md) | Vanilla RGB-only baseline, vanilla RGB + thermal, XoFTR matching pairs | done ([results](#111-baseline-results-study-a1-full-run)) |
-| A2–A9 | Hyperparameters, loss and imbalance for recall, pre-processing, fusion, alignment, robustness training, encoder size, alarm threshold | planned, added one at a time ([overview](xoftr/ablations/README.md)) |
+| [A1](xoftr/ablations/A1_baseline/README.md) | Vanilla RGB-only baseline, vanilla RGB + thermal, XoFTR matching pairs | done ([results](#111-baseline-results-study-a1-full-run)); re-analysed under the scoring rules below from the same data (`ablations/A1_baseline/reanalyse.py`, no retraining) |
+| [A2](xoftr/ablations/A2_smoke_aware_fusion/README.md) | Robust detection under smoke and low visibility: RGB-only CLAHE, XoFTR alignment (pooled per frame range, checked at hand-clicked landmarks), smoke/darkness/scale training, and CMX fusion whose gate uses a visibility head supervised with the exact smoke opacity. Chosen by validation Active recall under smoke | written and tested, not run yet |
+| A3–A9 | Hyperparameters, loss and imbalance for recall, pre-processing, alignment, encoder size, alarm threshold | planned, added one at a time ([overview](xoftr/ablations/README.md)) |
+
+Scoring rules for every study:
+- **Checkpoint:** the run keeps the checkpoint with the best validation **Active recall**, as long as Active precision is at least 0.3.
+- **Recall:** both **pixel recall** (how much of the fire is outlined) and **frame recall** (was the fire noticed) are reported.
+- **Seeds:** each setting can run with several **seeds**, and tables show the mean ± spread.
+- **Directions:** studies can run in **both directions**: held out Graminoid, and held out Canopy.
 
 Run A1 from `xoftr/` after steps 0 and 1:
 ```bash
-python ablations/A1_baseline/run.py              # matching pairs + both vanilla runs; writes <results>/studies/A1_baseline/
-python ablations/A1_baseline/export_results.py   # copies the values into ablations/A1_baseline/results/ for committing
+python steps/00_make_config.py --study-seeds 42 43 44              # once: 3 seeds per study setting
+python steps/01_data.py --split both                                # once: dataset audit for both directions
+python ablations/A1_baseline/run.py --split both --seeds 42 43 44  # writes <results>/studies/<split>/A1_baseline/
+python ablations/A1_baseline/export_results.py --split both        # values into ablations/A1_baseline/results/<split>/
 ```
 
 ---

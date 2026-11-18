@@ -11,11 +11,70 @@ from vendor.cmx.encoders.dual_segformer import mit_b0, mit_b2
 from vendor.cmx.decoders.MLPDecoder import DecoderHead
 
 BACKBONE_SPECS = {"mit_b0": (mit_b0, [32, 64, 160, 256]), "mit_b2": (mit_b2, [64, 128, 320, 512])}
+_MEAN = (0.485, 0.456, 0.406)   # ImageNet normalisation used by dataset.image_tensor
+_STD = (0.229, 0.224, 0.225)
+
+
+def haze_map(rgb, patch=15):
+    """Dark-channel-prior haze estimate in [0, 1] from a normalised RGB batch (B,3,H,W) -> (B,1,H,W).
+
+    In a clear outdoor image the darkest colour channel in a small patch is near 0; smoke and haze lift it toward the
+    airlight, so the dark channel approximates 1 - transmission (He et al., dark channel prior; airlight taken as
+    white). No learned parameters and no gradient. Bright flames also raise it, which only asks for more thermal there.
+    """
+    with torch.no_grad():
+        mean = rgb.new_tensor(_MEAN).view(1, 3, 1, 1)
+        std = rgb.new_tensor(_STD).view(1, 3, 1, 1)
+        raw = (rgb * std + mean).clamp(0, 1)
+        dark = raw.min(dim=1, keepdim=True).values
+        dark = -F.max_pool2d(-dark, kernel_size=patch, stride=1, padding=patch // 2)   # min filter
+        return dark.clamp(0, 1)
+
+
+class VisibilityHead(nn.Module):
+    """Predicts the smoke opacity of every pixel (cmx_vis), at 1/4 resolution, as logits.
+
+    Input: the stage-1 RGB features plus the dark-channel haze cue of the raw RGB. During training it is supervised
+    with the EXACT opacity map of the synthetic smoke (training.visibility_weight > 0), so it learns to say where RGB
+    is hidden; the gates then use its prediction. With weight 0 it is a free latent trained only through segmentation.
+    """
+
+    def __init__(self, channels, hidden=32):
+        super().__init__()
+        self.net = nn.Sequential(nn.Conv2d(channels + 1, hidden, kernel_size=3, padding=1), nn.ReLU(inplace=True),
+                                 nn.Conv2d(hidden, hidden, kernel_size=3, padding=1), nn.ReLU(inplace=True),
+                                 nn.Conv2d(hidden, 1, kernel_size=1))
+        nn.init.constant_(self.net[-1].bias, -2.0)   # starts by predicting little smoke (sigmoid -2 = 0.12)
+
+    def forward(self, features, haze):
+        return self.net(torch.cat([features, haze], dim=1))
+
+
+class VisibilityGate(nn.Module):
+    """Per-pixel weight of the thermal branch at one encoder stage (cmx_vis).
+
+    Inputs: RGB features, thermal features, the predicted smoke opacity (VisibilityHead) and the alignment trust
+    (valid mask x reliability), all at the stage resolution. Output: alignment_trust x sigmoid(small conv net) in
+    [0, 1]. The last layer starts at zero weights and bias 2 (sigmoid 0.88), so training starts close to the
+    alignment-only gated CMX and learns from there when to lean on thermal (for example where smoke hides RGB).
+    Thermal is never used where alignment is invalid.
+    """
+
+    def __init__(self, channels, hidden=32):
+        super().__init__()
+        self.net = nn.Sequential(nn.Conv2d(2 * channels + 2, hidden, kernel_size=1), nn.ReLU(inplace=True),
+                                 nn.Conv2d(hidden, 1, kernel_size=3, padding=1))
+        nn.init.zeros_(self.net[-1].weight)
+        nn.init.constant_(self.net[-1].bias, 2.0)
+
+    def forward(self, rgb, ir, haze, trust):
+        return trust * torch.sigmoid(self.net(torch.cat([rgb, ir, haze, trust], dim=1)))
 
 
 class WildfireCMX(nn.Module):
     """Modes: rgb (RGB only), thermal (thermal only), early (7-channel input stacking),
-    cmx (official CMX fusion), cmx_gated (CMX + validity/reliability gating)."""
+    cmx (official CMX fusion), cmx_gated (CMX + validity/reliability gating),
+    cmx_vis (CMX + per-pixel visibility- and alignment-aware gating, see VisibilityGate)."""
 
     def __init__(self, cfg, initialize_pretrained=True):
         super().__init__()
@@ -27,6 +86,9 @@ class WildfireCMX(nn.Module):
         if self.mode == "early":
             # RGB(3) + thermal(3) + validity(1) stacked at the input of a single encoder.
             self.early_embed = nn.Conv2d(7, channels[0], kernel_size=7, stride=4, padding=3)
+        if self.mode == "cmx_vis":
+            self.visibility_head = VisibilityHead(channels[0])
+            self.gate_heads = nn.ModuleList(VisibilityGate(c) for c in channels)
         if initialize_pretrained and cfg["model"]["pretrained"]:
             self.load_imagenet(cfg["model"]["pretrained_file"])
             if self.mode == "early":
@@ -56,7 +118,10 @@ class WildfireCMX(nn.Module):
             raise RuntimeError(f"Incomplete pretrained backbone mapping ({len(missing)} missing): {sorted(missing)[:8]}")
         self.backbone.load_state_dict(mapped, strict=False)
 
-    def forward(self, rgb, ir, valid, reliability):
+    def forward(self, rgb, ir, valid, reliability, haze=None, return_aux=False):
+        """haze: (B,1,H,W) dark-channel cue of the RAW RGB (cmx_vis; computed from `rgb` when not given).
+        return_aux: also return {"opacity_logits": (B,1,H/4,W/4) or None, "gates": [per-stage gate maps]}."""
+        aux = {"opacity_logits": None, "gates": []}
         if self.mode == "cmx":
             # Standard CMX modules with masked input; no claimed reliability-aware feature fallback.
             features = self.backbone(rgb, ir * valid)
@@ -67,9 +132,10 @@ class WildfireCMX(nn.Module):
         elif self.mode == "early":
             features = self.single_stream(None, stacked=torch.cat([rgb, ir * valid, valid], dim=1))
         else:
-            features = self.gated_features(rgb, ir, valid, reliability)
+            features = self.gated_features(rgb, ir, valid, reliability, haze, aux)
         logits = self.decoder(features)
-        return F.interpolate(logits, size=rgb.shape[-2:], mode="bilinear", align_corners=False)
+        logits = F.interpolate(logits, size=rgb.shape[-2:], mode="bilinear", align_corners=False)
+        return (logits, aux) if return_aux else logits
 
     def single_stream(self, x, prefix="", stacked=None):
         outputs = []
@@ -88,10 +154,15 @@ class WildfireCMX(nn.Module):
             outputs.append(x)
         return outputs
 
-    def gated_features(self, rgb, ir, valid, reliability):
+    def gated_features(self, rgb, ir, valid, reliability, haze=None, aux=None):
         gate = valid * reliability.reshape(-1, 1, 1, 1).clamp(0, 1)
         if self.mode == "rgb":
             gate = torch.zeros_like(gate)
+        visibility = self.mode == "cmx_vis"
+        if visibility and haze is None:
+            haze = haze_map(rgb)
+        aux = {} if aux is None else aux
+        opacity = None
         # Mask before any attention so invalid thermal pixels cannot become evidence.
         ir = ir * gate
         outputs = []
@@ -104,11 +175,19 @@ class WildfireCMX(nn.Module):
             if self.mode == "rgb":
                 outputs.append(rgb)
                 continue
+            if visibility and stage == 1:   # where is RGB hidden by smoke? (supervised in train.py)
+                logits = self.visibility_head(rgb, F.interpolate(haze.to(rgb.dtype), size=(h, w), mode="area"))
+                aux["opacity_logits"] = logits
+                opacity = torch.sigmoid(logits)
             ir_tokens, _, _ = getattr(self.backbone, f"extra_patch_embed{stage}")(ir)
             for block in getattr(self.backbone, f"extra_block{stage}"):
                 ir_tokens = block(ir_tokens, h, w)
             ir = getattr(self.backbone, f"extra_norm{stage}")(ir_tokens).transpose(1, 2).reshape(b, -1, h, w)
             stage_gate = F.interpolate(gate, size=(h, w), mode="area")
+            if visibility:   # cmx_vis: per-pixel weight from predicted smoke opacity + alignment trust
+                stage_gate = self.gate_heads[stage-1](rgb, ir * stage_gate,
+                                                      F.interpolate(opacity, size=(h, w), mode="area"), stage_gate)
+                aux.setdefault("gates", []).append(stage_gate)
             ir = ir * stage_gate
             base_rgb = rgb
             rect_rgb, rect_ir = self.backbone.FRMs[stage-1](rgb, ir)

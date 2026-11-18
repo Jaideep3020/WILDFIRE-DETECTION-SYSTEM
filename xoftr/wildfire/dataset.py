@@ -201,23 +201,71 @@ def image_tensor(image):
     return torch.from_numpy(np.ascontiguousarray(image.transpose(2, 0, 1)))
 
 
+SMOKE_AIRLIGHT = np.array([205, 205, 210], np.float32)
+THERMAL_KINDS = ("thermal_off", "thermal_shift", "thermal_degrade")   # change the thermal input, not the RGB
+SMOKE_KINDS = ("smoke", "dark_smoke", "smoke_tdeg")                  # RGB smoke with a known opacity map
+
+
+def corrupt_thermal(ir, valid, kind, severity):
+    """Test-time stress on the (already aligned) thermal input; returns (ir, valid). Never used in training.
+
+    thermal_shift   : thermal and its valid mask moved `severity` px right and down (residual misalignment).
+    thermal_degrade : blur (sigma 4 x severity) and contrast pulled toward the mean by `severity` (dense, hot smoke
+                      attenuating / adding long-wave radiation).
+    smoke_tdeg      : RGB smoke (corrupt_rgb) plus thermal_degrade at half the strength.
+    thermal_off     : no thermal (valid all zero).
+    """
+    if kind == "thermal_off":
+        return ir, np.zeros_like(valid)
+    if kind == "thermal_shift":
+        s = int(round(severity))
+        moved_ir, moved_valid = np.zeros_like(ir), np.zeros_like(valid)
+        if s > 0:
+            moved_ir[s:, s:] = ir[:-s, :-s]
+            moved_valid[s:, s:] = valid[:-s, :-s]
+            return moved_ir, moved_valid
+        return ir, valid
+    if kind in ("thermal_degrade", "smoke_tdeg"):
+        s = severity if kind == "thermal_degrade" else 0.5 * severity
+        out = ir.astype(np.float32)
+        if s > 0:
+            out = cv2.GaussianBlur(out, (0, 0), max(0.1, 4 * s))
+            mean = out[valid > 0].mean(axis=0) if valid.any() else out.reshape(-1, out.shape[-1]).mean(axis=0)
+            out = mean + (1 - s) * (out - mean)
+        return np.uint8(np.clip(out, 0, 255)), valid
+    return ir, valid
+
+
+def smoke_opacity(image, severity):
+    """Opacity map (H, W) in [0, 0.97] of the TEST-time smoke: a spatially varying plume from 4 octaves of smooth
+    noise. Seeded from the image content, so the same image always gets the same smoke (models are compared on
+    identical smoke). Deliberately a different generator from the training-time synthetic_plume."""
+    h, w = image.shape[:2]
+    rng = np.random.default_rng(int(image[::97, ::89].astype(np.int64).sum()) % (2**32))
+    density = np.zeros((h, w), np.float32)
+    for cells, weight in ((3, 1.0), (6, 0.5), (12, 0.25), (24, 0.125)):
+        noise = rng.random((cells, cells * 2)).astype(np.float32)
+        density += weight * cv2.resize(noise, (w, h), interpolation=cv2.INTER_CUBIC)
+    density = (density - density.min()) / max(1e-6, float(density.max() - density.min()))
+    return np.clip(severity * 1.6 * density, 0, 0.97).astype(np.float32)
+
+
 def corrupt_rgb(image, kind, severity):
-    """Synthetic stressors, not physical fog simulation or evidence of real-fog robustness."""
-    if kind in ("none", "thermal_off"):
+    """Synthetic stressors, not physical fog simulation or evidence of real-fog robustness.
+
+    RGB kinds: smoke, fog, dark, blur, dark_smoke (smoke at `severity`, then darkness 0.5: smoke at dusk).
+    Thermal kinds (THERMAL_KINDS) leave the RGB image unchanged; evaluate() applies them to the thermal input.
+    """
+    if kind == "none" or kind in THERMAL_KINDS:
         return image.copy()
     if kind == "smoke":
-        # Spatially varying plume (scattering-style blend). Deliberately a different generator
-        # from the uniform "fog" veil used for training augmentation.
-        h, w = image.shape[:2]
-        rng = np.random.default_rng(int(image[::97, ::89].astype(np.int64).sum()) % (2**32))
-        density = np.zeros((h, w), np.float32)
-        for cells, weight in ((3, 1.0), (6, 0.5), (12, 0.25), (24, 0.125)):
-            noise = rng.random((cells, cells * 2)).astype(np.float32)
-            density += weight * cv2.resize(noise, (w, h), interpolation=cv2.INTER_CUBIC)
-        density = (density - density.min()) / max(1e-6, float(density.max() - density.min()))
-        opacity = np.clip(severity * 1.6 * density, 0, 0.97)[..., None]
-        airlight = np.array([205, 205, 210], np.float32)
-        return np.uint8(np.clip(image * (1 - opacity) + airlight * opacity, 0, 255))
+        # Scattering-style blend toward a light-grey airlight.
+        opacity = smoke_opacity(image, severity)[..., None]
+        return np.uint8(np.clip(image * (1 - opacity) + SMOKE_AIRLIGHT * opacity, 0, 255))
+    if kind == "dark_smoke":
+        return corrupt_rgb(corrupt_rgb(image, "smoke", severity), "dark", 0.5)
+    if kind == "smoke_tdeg":   # dense smoke that also weakens the thermal image (see corrupt_thermal)
+        return corrupt_rgb(image, "smoke", severity)
     if kind == "fog":
         return np.uint8(np.clip((1 - severity) * image + severity * 220, 0, 255))
     if kind == "dark":
@@ -225,6 +273,60 @@ def corrupt_rgb(image, kind, severity):
     if kind == "blur":
         return cv2.GaussianBlur(image, (0, 0), max(0.1, severity * 5))
     raise ValueError(kind)
+
+
+def synthetic_plume(image, severity):
+    """TRAINING-ONLY smoke augmentation for the RGB image (the thermal image is left untouched, as long-wave
+    infrared passes through most smoke).
+
+    Deliberately a different generator from the test-time corrupt_rgb("smoke") (fractal noise, fixed grey), so a model
+    is never trained on the exact distortion it is tested on: 1-4 soft elliptical plumes, centred mostly in the upper
+    part of the image (smoke rises), with a light texture and a random colour from white through grey to brownish.
+    Uses numpy's global random state (seeded per DataLoader worker). severity in [0, 1] = peak opacity (max 0.95).
+    Returns (smoky image, opacity map (H, W) float32): the opacity is the exact training target of the visibility head.
+    """
+    h, w = image.shape[:2]
+    sh, sw = max(8, h // 8), max(8, w // 8)          # build the density at 1/8 size, then resize (fast)
+    yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32)
+    density = np.zeros((sh, sw), np.float32)
+    for _ in range(np.random.randint(1, 5)):
+        cy, cx = np.random.uniform(-0.1, 0.7) * sh, np.random.uniform(0, 1) * sw
+        sy, sx = np.random.uniform(0.1, 0.45) * sh, np.random.uniform(0.15, 0.6) * sw
+        density += np.exp(-((yy - cy) ** 2 / (2 * sy ** 2) + (xx - cx) ** 2 / (2 * sx ** 2)))
+    texture = cv2.resize(np.random.rand(6, 6).astype(np.float32), (sw, sh), interpolation=cv2.INTER_CUBIC)
+    density *= 0.7 + 0.3 * np.clip(texture, 0, 1)
+    density /= max(1e-6, float(density.max()))
+    density = cv2.resize(density, (w, h), interpolation=cv2.INTER_LINEAR)
+    opacity = np.clip(severity * density, 0, 0.95).astype(np.float32)
+    grey = np.random.uniform(110, 235)
+    colour = np.clip(grey + np.array([np.random.uniform(0, 25), np.random.uniform(-5, 10),
+                                      np.random.uniform(-25, 0)]), 0, 255).astype(np.float32)
+    smoky = np.uint8(np.clip(image * (1 - opacity[..., None]) + colour * opacity[..., None], 0, 255))
+    return smoky, opacity
+
+
+def clahe_rgb(image, clip_limit=2.0, grid=8):
+    """CLAHE on the lightness channel of an RGB uint8 image (colours kept). Local contrast for low visibility."""
+    lab = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_RGB2LAB)
+    lab[..., 0] = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=(grid, grid)).apply(lab[..., 0])
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
+
+
+def dark_channel(image, patch=15):
+    """Dark-channel-prior haze cue (He et al., 2009) of an RGB uint8 image: the darkest colour channel, minimum-filtered
+    over patch x patch pixels, in [0, 1]. Near 0 in clear outdoor scenes, lifted toward grey by smoke and haze."""
+    dark = cv2.erode(np.ascontiguousarray(image).min(axis=2), np.ones((patch, patch), np.uint8))
+    return dark.astype(np.float32) / 255
+
+
+def model_inputs(rgb, ir, cfg):
+    """The ONE preprocessing used by both training and inference, applied after any degradation (smoke, darkness):
+    the haze cue from the raw RGB (before CLAHE, which would hide the haze), then RGB CLAHE if switched on, then the
+    thermal representation (the thermal image is not contrast-enhanced). Returns (rgb, ir, haze HxW float32)."""
+    haze = dark_channel(rgb)
+    if cfg["data"].get("rgb_clahe", False):
+        rgb = clahe_rgb(rgb)
+    return rgb, thermal_representation(ir, cfg["data"].get("thermal_repr", "color")), haze
 
 
 def thermal_representation(ir, mode):
@@ -257,6 +359,15 @@ class TrainingDataset(Dataset):
         record = self.records[index % len(self.records)]
         d = load_cached(record)
         rgb, ir, valid, target = d["rgb"], d["ir"], d["valid"], d["label"]
+        low, high = self.cfg["data"].get("scale_range", (1.0, 1.0))
+        if (low, high) != (1.0, 1.0):   # random scale: the two sites were flown at different altitudes (30 m / 61 m)
+            s = random.uniform(low, high)
+            h0, w0 = target.shape
+            size_wh = (max(1, round(w0 * s)), max(1, round(h0 * s)))
+            rgb = cv2.resize(rgb, size_wh, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+            ir = cv2.resize(ir, size_wh, interpolation=cv2.INTER_LINEAR)
+            valid = cv2.resize(valid, size_wh, interpolation=cv2.INTER_NEAREST)
+            target = cv2.resize(target, size_wh, interpolation=cv2.INTER_NEAREST)
         size = self.cfg["data"]["crop_size"]
         ph, pw = max(0, size - target.shape[0]), max(0, size - target.shape[1])
         if ph or pw:
@@ -280,12 +391,31 @@ class TrainingDataset(Dataset):
                 arrays = [np.flip(a, 0).copy() for a in arrays]
         rgb, ir, valid, target = arrays
         train_cfg = self.cfg["training"]
+        # Where to supervise the visibility head: not on padding, and not where the RAW image probably already holds
+        # real smoke (its opacity there is unknown, and the synthetic target would wrongly say "no smoke").
+        supervise = target != 255
+        if train_cfg.get("visibility_ignore_unknown", True):
+            supervise &= target != 4
+        if train_cfg.get("visibility_ignore_dark", 0.6) is not None:
+            supervise &= dark_channel(rgb) <= train_cfg.get("visibility_ignore_dark", 0.6)
         if random.random() < train_cfg["rgb_corruption_probability"]:
             rgb = corrupt_rgb(rgb, random.choice(["fog", "dark", "blur"]), random.uniform(0.1, 0.5))
+        opacity = np.zeros(target.shape, np.float32)
+        if random.random() < train_cfg.get("smoke_probability", 0.0):
+            rgb, opacity = synthetic_plume(rgb, random.uniform(*train_cfg.get("smoke_severity", (0.2, 0.9))))
+        if random.random() < train_cfg.get("dark_probability", 0.0):
+            rgb = corrupt_rgb(rgb, "dark", random.uniform(*train_cfg.get("dark_severity", (0.2, 0.7))))
         if random.random() < train_cfg["thermal_dropout"]:
             valid[:] = 0
-        ir = thermal_representation(ir, self.cfg["data"].get("thermal_repr", "color"))
+        if train_cfg.get("smoke_label_policy", "keep") == "footprint":
+            # Where dense smoke hides the RGB and there is no thermal, the material cannot be assessed: no loss there
+            # (the dataset's own rule labels such regions "unknown"). Inside the thermal view the true class is kept.
+            target = target.copy()
+            target[(opacity > train_cfg.get("smoke_ignore_opacity", 0.6)) & (valid == 0)] = 255
+        rgb, ir, haze = model_inputs(rgb, ir, self.cfg)
         return {"rgb": image_tensor(rgb), "ir": image_tensor(ir),
                 "valid": torch.from_numpy(valid[None].astype(np.float32)),
                 "reliability": torch.tensor(float(d["reliability"]), dtype=torch.float32),
-                "target": torch.from_numpy(target.astype(np.int64))}
+                "target": torch.from_numpy(target.astype(np.int64)),
+                "smoke": torch.from_numpy(opacity[None]), "haze": torch.from_numpy(haze[None]),
+                "smoke_mask": torch.from_numpy(supervise[None].astype(np.float32))}

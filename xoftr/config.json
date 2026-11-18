@@ -24,7 +24,8 @@
     "ransac_threshold_px": 6.0,
     "max_median_error_px": 6.0,
     "max_sync_gap_s": 0.1,
-    "weights": "pretrained"
+    "weights": "pretrained",
+    "trust": "quality"
   },
   "data": {
     "working_long_side": 1344,
@@ -34,7 +35,9 @@
     "fire_crop_probability": 0.5,
     "num_workers": 4,
     "thermal_repr": "color",
-    "flip": true
+    "flip": true,
+    "rgb_clahe": false,
+    "scale_range": [1.0, 1.0]
   },
   "model": {
     "name": "cmx_gated",
@@ -54,14 +57,28 @@
     "thermal_dropout": 0.15,
     "rgb_corruption_probability": 0.25,
     "early_stopping_patience": 8,
-    "class_weights": true
+    "class_weights": true,
+    "select_metric": "mIoU",
+    "min_active_precision": 0.3,
+    "smoke_probability": 0.0,
+    "smoke_severity": [0.2, 0.9],
+    "dark_probability": 0.0,
+    "dark_severity": [0.2, 0.7],
+    "smoke_label_policy": "keep",
+    "smoke_ignore_opacity": 0.6,
+    "visibility_weight": 0.0,
+    "visibility_ignore_unknown": true,
+    "visibility_ignore_dark": 0.6
   },
   "evaluation": {
     "split": "test",
     "save_probabilities": false,
     "save_overlays": true,
     "alarm_probability": 0.5,
-    "alarm_min_pixels": 16
+    "alarm_min_pixels": 16,
+    "calibration_objective": "f1",
+    "calibration_min_precision": 0.3,
+    "alarm_rule": "argmax_and_threshold"
   },
   "anomaly": {
     "enabled": false,
@@ -79,6 +96,9 @@
     "freeze_backbone_epochs": 2
   },
   "studies": {
-    "epochs": 15
+    "epochs": 15,
+    "seeds": [42],
+    "select_metric": "active_recall",
+    "min_active_precision": 0.3
   }
 }

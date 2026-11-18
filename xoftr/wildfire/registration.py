@@ -32,11 +32,9 @@ class XoFTRMatcher:
         self.model.eval().to(self.device)
         self.model.requires_grad_(False)
 
-    def tensor(self, image):
+    def tensor(self, image, modality="rgb"):
         h, w = image.shape[:2]
-        gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
-        if self.options["clahe"]:
-            gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+        gray = matching_gray(image, modality, self.options["clahe"])
         scale = self.options["resize"] / max(h, w)
         nw = max(8, round(w * scale) // 8 * 8)
         nh = max(8, round(h * scale) // 8 * 8)
@@ -46,13 +44,55 @@ class XoFTRMatcher:
 
     @torch.inference_mode()
     def __call__(self, rgb, ir):
-        a, scale_a = self.tensor(rgb)
-        b, scale_b = self.tensor(ir)
+        a, scale_a = self.tensor(rgb, "rgb")
+        b, scale_b = self.tensor(ir, "thermal")
         data = {"image0": a, "image1": b}
         self.model(data)
         return (data["mkpts0_f"].cpu().numpy() * scale_a,
                 data["mkpts1_f"].cpu().numpy() * scale_b,
                 data["mconf_f"].cpu().numpy())
+
+
+def matching_gray(image, modality, clahe):
+    """Grey image fed to XoFTR. clahe: False (none), True/"both" (both images) or "rgb" (RGB only: the thermal image
+    is matched as recorded, its palette is not contrast-stretched)."""
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    if clahe in (True, "both") or (clahe == "rgb" and modality == "rgb"):
+        gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+    return gray
+
+
+def landmark_points(homography_path, frame):
+    """Hand-clicked control points (IR px, RGB px) of the frame range that contains `frame`, from points.json next to
+    homography.json. Returns None for ranges fitted from the operator's adjusted overlay (a generated 6 x 4 grid of 24
+    points, fit error ~0 by construction): those points are not independent of the supplied homography, so they
+    cannot measure alignment error."""
+    from .dataset import frame_number
+    points = Path(homography_path).with_name("points.json")
+    if not points.exists():
+        return None
+    number = frame_number(frame)
+    supplied = {s["frame_start"]: s for s in read_json(homography_path)["subsets"]}
+    for subset in read_json(points)["subsets"]:
+        if frame_number(subset["frame_start"]) <= number <= frame_number(subset["frame_end"]):
+            fit = supplied.get(subset["frame_start"], {})
+            grid = len(subset["correspondences"]) == 24 and (fit.get("rmse_px") or 0.0) < 0.05
+            if grid or len(subset["correspondences"]) < 4:
+                return None
+            ir = np.float32([c["ir"] for c in subset["correspondences"]])
+            rgb = np.float32([c["rgb"] for c in subset["correspondences"]])
+            return ir, rgb
+    return None
+
+
+def control_point_error(H, landmarks):
+    """Median distance (RGB px) between H(IR landmark) and the clicked RGB landmark, or None."""
+    if H is None or landmarks is None:
+        return None
+    ir, rgb = landmarks
+    projected = cv2.perspectiveTransform(ir[None].astype(np.float64), np.asarray(H, np.float64))[0]
+    error = np.linalg.norm(projected - rgb, axis=1)
+    return float(np.median(error)) if np.isfinite(error).all() else None
 
 
 def coverage(points, width, height):
@@ -134,6 +174,113 @@ def range_key(record):
     return f"{record['id']}#none"
 
 
+def match_cache_dir(cfg, rgb_corruption="none", severity=0.0):
+    """Raw XoFTR matches depend only on weights, matching resolution, CLAHE and the images, so they are shared by
+    xoftr / xoftr_fallback / xoftr_pooled. Stored with the results (small files), so matching is not repeated."""
+    return Path(cfg["output_root"]) / "match_cache" / digest({"weights": file_sha(cfg["registration"]["checkpoint"]),
+        "resize": cfg["registration"]["resize"], "clahe": cfg["registration"]["clahe"],
+        "corruption": rgb_corruption, "severity": severity})
+
+
+def ensure_matches(cfg, records, force=False, rgb_corruption="none", severity=0.0):
+    """Run XoFTR on every record whose matches are not cached yet; returns (match_file, load_matches)."""
+    from .dataset import corrupt_rgb
+    match_cache = match_cache_dir(cfg, rgb_corruption, severity)
+    match_cache.mkdir(parents=True, exist_ok=True)
+
+    def match_file(record):
+        return match_cache / (record["id"] + ".npz")
+
+    def load_matches(record):
+        with np.load(match_file(record), allow_pickle=False) as z:
+            return z["rgb"], z["ir"], z["confidence"]
+
+    matcher = None
+    for record in tqdm(records, desc="XoFTR matching pairs"):
+        if not force and match_file(record).exists():
+            continue
+        if matcher is None:
+            matcher = XoFTRMatcher(cfg)
+        rgb = corrupt_rgb(read_rgb(record["rgb"]), rgb_corruption, severity)
+        a, b, confidence = matcher(rgb, read_rgb(record["ir"]))
+        tmp = match_file(record).with_suffix(".tmp.npz")
+        np.savez_compressed(tmp, rgb=a, ir=b, confidence=confidence)
+        tmp.replace(match_file(record))
+    del matcher
+    return match_file, load_matches
+
+
+def pooled_estimates(cfg, records, load_matches):
+    """xoftr_pooled: one homography per supplied frame range, fitted to the matches of ALL its frames."""
+    groups, pooled = {}, {}
+    for record in records:
+        if record["sync_gap_s"] <= cfg["registration"]["max_sync_gap_s"]:
+            groups.setdefault(range_key(record), []).append(record)
+    for key, members in tqdm(groups.items(), desc="Pooled homographies"):
+        parts = [load_matches(r) for r in members]
+        a = np.concatenate([p[0] for p in parts]) if parts else np.zeros((0, 2), np.float32)
+        b = np.concatenate([p[1] for p in parts]) if parts else np.zeros((0, 2), np.float32)
+        first = members[0]
+        H, report = estimate_homography(a, b, (first["height"], first["width"]),
+                                        (first["ir_height"], first["ir_width"]), cfg["registration"])
+        report["pooled_frames"] = len(members)
+        pooled[key] = (H, report)
+    return pooled
+
+
+def register_record(cfg, record, load_matches=None, pooled=None):
+    """The IR->RGB homography (original pixels) chosen for one record and its report (no image is warped)."""
+    method = cfg["registration"]["method"]
+    rgb_shape, ir_shape = (record["height"], record["width"]), (record["ir_height"], record["ir_width"])
+    reference = supplied_homography(record["homography"], record["frame"])
+    if method in XOFTR_METHODS:
+        if method == "xoftr_pooled":
+            H, report = (pooled or {}).get(range_key(record), (None, {"accepted": False, "reliability": 0.0,
+                                                                     "reason": "no_pooled_estimate"}))
+            report = dict(report)
+        else:
+            a, b, _ = load_matches(record)
+            H, report = estimate_homography(a, b, rgb_shape, ir_shape, cfg["registration"])
+        if H is not None:
+            disagreement = compare_transforms(H, reference, ir_shape)
+            report["reference_disagreement_px"] = disagreement if np.isfinite(disagreement) else None
+        if method in ("xoftr_fallback", "xoftr_pooled") and not report["accepted"] \
+                and warp_is_plausible(reference, rgb_shape, ir_shape):
+            # Explicit, recorded fallback to the dataset's own homography (never silent).
+            report["xoftr_reason"] = report.get("reason")
+            H = reference
+            report.update(accepted=True, reliability=0.5, reason="fallback_supplied_homography", fallback=True)
+    elif method == "provided":
+        H = reference
+        accepted = warp_is_plausible(H, rgb_shape, ir_shape)
+        report = {"accepted": accepted, "reliability": float(accepted), "reason": "supplied_homography"}
+    else:
+        H = None
+        report = {"accepted": False, "reliability": 0.0, "reason": "rgb_baseline"}
+    landmarks = landmark_points(record["homography"], record["frame"])
+    report.update(method=method, sync_gap_s=record["sync_gap_s"], matrix=H.tolist() if H is not None else None,
+                  landmark_points=None if landmarks is None else int(len(landmarks[0])),
+                  control_point_error_px=control_point_error(H, landmarks),
+                  supplied_control_point_error_px=control_point_error(reference, landmarks))
+    if record["sync_gap_s"] > cfg["registration"]["max_sync_gap_s"]:
+        report.update(accepted=False, reliability=0.0, reason="synchronization_gap")
+    if cfg["registration"].get("trust", "quality") == "verified":
+        report["quality_score"] = report["reliability"]
+        report["reliability"] = 1.0 if report["accepted"] else 0.0
+    return H, report
+
+
+def alignment_reports(cfg, records, rgb_corruption="none", severity=0.0):
+    """Reports of every record for the configured registration method, without building the image cache
+    (used to compare alignment options quickly; matches are computed and cached if missing)."""
+    load_matches, pooled = None, None
+    if cfg["registration"]["method"] in XOFTR_METHODS:
+        _, load_matches = ensure_matches(cfg, records, rgb_corruption=rgb_corruption, severity=severity)
+        if cfg["registration"]["method"] == "xoftr_pooled":
+            pooled = pooled_estimates(cfg, records, load_matches)
+    return [register_record(cfg, r, load_matches, pooled)[1] for r in records]
+
+
 def prepare_cache(cfg, records, force=False, rgb_corruption="none", severity=0.0):
     from .dataset import corrupt_rgb
     method = cfg["registration"]["method"]
@@ -148,51 +295,11 @@ def prepare_cache(cfg, records, force=False, rgb_corruption="none", severity=0.0
                         "corruption": rgb_corruption, "severity": severity})
     cache = Path(cfg["cache_root"]) / "prepared" / signature
     cache.mkdir(parents=True, exist_ok=True)
-    # Raw XoFTR matches depend only on weights, matching resolution, CLAHE and the images, so
-    # they are shared by xoftr / xoftr_fallback / xoftr_pooled. They are stored on Drive (small files),
-    # so matching is not repeated after a Colab runtime reset.
-    match_cache = Path(cfg["output_root"]) / "match_cache" / digest({"weights": checkpoint_hash,
-        "resize": cfg["registration"]["resize"], "clahe": cfg["registration"]["clahe"],
-        "corruption": rgb_corruption, "severity": severity})
-
-    def match_file(record):
-        return match_cache / (record["id"] + ".npz")
-
-    def load_matches(record):
-        with np.load(match_file(record), allow_pickle=False) as z:
-            return z["rgb"], z["ir"], z["confidence"]
-
+    match_file, load_matches, pooled = None, None, {}
     if uses_xoftr:
-        match_cache.mkdir(parents=True, exist_ok=True)
-        matcher = None
-        for record in tqdm(records, desc="XoFTR matching pairs"):
-            if not force and match_file(record).exists():
-                continue
-            if matcher is None:
-                matcher = XoFTRMatcher(cfg)
-            rgb = corrupt_rgb(read_rgb(record["rgb"]), rgb_corruption, severity)
-            a, b, confidence = matcher(rgb, read_rgb(record["ir"]))
-            tmp = match_file(record).with_suffix(".tmp.npz")
-            np.savez_compressed(tmp, rgb=a, ir=b, confidence=confidence)
-            tmp.replace(match_file(record))
-        del matcher
-
-    pooled = {}
-    if method == "xoftr_pooled":
-        # One homography per supplied frame range, fitted to the matches of ALL its frames.
-        groups = {}
-        for record in records:
-            if record["sync_gap_s"] <= cfg["registration"]["max_sync_gap_s"]:
-                groups.setdefault(range_key(record), []).append(record)
-        for key, members in tqdm(groups.items(), desc="Pooled homographies"):
-            parts = [load_matches(r) for r in members]
-            a = np.concatenate([p[0] for p in parts]) if parts else np.zeros((0, 2), np.float32)
-            b = np.concatenate([p[1] for p in parts]) if parts else np.zeros((0, 2), np.float32)
-            first = members[0]
-            H, report = estimate_homography(a, b, (first["height"], first["width"]),
-                                            (first["ir_height"], first["ir_width"]), cfg["registration"])
-            report["pooled_frames"] = len(members)
-            pooled[key] = (H, report)
+        match_file, load_matches = ensure_matches(cfg, records, force, rgb_corruption, severity)
+        if method == "xoftr_pooled":
+            pooled = pooled_estimates(cfg, records, load_matches)
 
     prepared, exported, preprocessed = [], [], False
     for record in tqdm(records, desc=f"Prepare {method} registration"):
@@ -202,34 +309,7 @@ def prepare_cache(cfg, records, force=False, rgb_corruption="none", severity=0.0
             rgb, ir = read_rgb(item["rgb"]), read_rgb(item["ir"])
             rgb = corrupt_rgb(rgb, rgb_corruption, severity)
             label = read_mask(item["mask"], rgb.shape[0], rgb.shape[1])
-            reference = supplied_homography(item["homography"], item["frame"])
-            if uses_xoftr:
-                if method == "xoftr_pooled":
-                    H, report = pooled.get(range_key(item), (None, {"accepted": False, "reliability": 0.0,
-                                                                    "reason": "no_pooled_estimate"}))
-                    report = dict(report)
-                else:
-                    a, b, _ = load_matches(item)
-                    H, report = estimate_homography(a, b, rgb.shape, ir.shape, cfg["registration"])
-                if H is not None:
-                    disagreement = compare_transforms(H, reference, ir.shape)
-                    report["reference_disagreement_px"] = disagreement if np.isfinite(disagreement) else None
-                if method in ("xoftr_fallback", "xoftr_pooled") and not report["accepted"] \
-                        and warp_is_plausible(reference, rgb.shape, ir.shape):
-                    # Explicit, recorded fallback to the dataset's own homography (never silent).
-                    report["xoftr_reason"] = report.get("reason")
-                    H = reference
-                    report.update(accepted=True, reliability=0.5, reason="fallback_supplied_homography", fallback=True)
-            elif method == "provided":
-                H = reference
-                accepted = warp_is_plausible(H, rgb.shape, ir.shape)
-                report = {"accepted": accepted, "reliability": float(accepted), "reason": "supplied_homography"}
-            else:
-                H = None
-                report = {"accepted": False, "reliability": 0.0, "reason": "rgb_baseline"}
-            report.update(method=method, sync_gap_s=item["sync_gap_s"], matrix=H.tolist() if H is not None else None)
-            if item["sync_gap_s"] > cfg["registration"]["max_sync_gap_s"]:
-                report.update(accepted=False, reliability=0.0, reason="synchronization_gap")
+            H, report = register_record(cfg, item, load_matches, pooled)
             nh, nw = resize_shape(*rgb.shape[:2], cfg["data"]["working_long_side"])
             ir_warp = np.zeros((nh, nw, 3), np.uint8)
             valid = np.zeros((nh, nw), np.uint8)
@@ -279,14 +359,38 @@ def prepare_cache(cfg, records, force=False, rgb_corruption="none", severity=0.0
 def registration_summary(prepared):
     """Aggregate registration quality for one prepared set (all frames)."""
     reports = [read_json(r["registration"]) for r in prepared]
+    for record, report in zip(prepared, reports):
+        if "control_point_error_px" not in report:     # caches written before this metric existed
+            landmarks = landmark_points(record["homography"], record["frame"])
+            report["control_point_error_px"] = control_point_error(report.get("matrix"), landmarks)
+            report["supplied_control_point_error_px"] = control_point_error(
+                supplied_homography(record["homography"], record["frame"]), landmarks)
+    return summarize_reports(reports)
+
+
+def summarize_reports(reports):
+    """Alignment quality of a list of per-frame registration reports."""
     disagreement = [r["reference_disagreement_px"] for r in reports if r.get("reference_disagreement_px") is not None]
     own = [r for r in reports if r["accepted"] and not r.get("fallback")]
+    own_disagreement = [r["reference_disagreement_px"] for r in own if r.get("reference_disagreement_px") is not None]
+
+    def median(values):
+        values = [v for v in values if v is not None]
+        return float(np.median(values)) if values else None
+
+    # Error at hand-clicked landmarks, on the frames where this method's own estimate was used and landmarks exist,
+    # next to the supplied homography's error on the SAME frames (a like-for-like comparison).
+    with_points = [r for r in own if r.get("control_point_error_px") is not None]
     return {"frames": len(reports), "accepted": sum(r["accepted"] for r in reports),
             "accepted_without_fallback": len(own), "fallback_to_supplied": sum(bool(r.get("fallback")) for r in reports),
             "rejected_sync_gap": sum(r.get("reason") == "synchronization_gap" for r in reports),
             "median_inliers": float(np.median([r["inliers"] for r in own])) if own and "inliers" in own[0] else None,
             "median_disagreement_with_supplied_px": float(np.median(disagreement)) if disagreement else None,
-            "p90_disagreement_with_supplied_px": float(np.percentile(disagreement, 90)) if disagreement else None}
+            "p90_disagreement_with_supplied_px": float(np.percentile(disagreement, 90)) if disagreement else None,
+            "median_disagreement_accepted_only_px": median(own_disagreement),
+            "frames_with_landmarks_scored": len(with_points),
+            "median_control_point_error_px": median([r["control_point_error_px"] for r in with_points]),
+            "median_supplied_control_point_error_px": median([r["supplied_control_point_error_px"] for r in with_points])}
 
 
 def prepared_records(cfg):
