@@ -273,10 +273,11 @@ class TrainingDataset(Dataset):
                 y = int(np.clip(ys[pos] - random.randrange(size), 0, h - size))
                 x = int(np.clip(xs[pos] - random.randrange(size), 0, w - size))
         arrays = [a[y:y+size, x:x+size].copy() for a in (rgb, ir, valid, target)]
-        if random.random() < 0.5:
-            arrays = [np.flip(a, 1).copy() for a in arrays]
-        if random.random() < 0.5:
-            arrays = [np.flip(a, 0).copy() for a in arrays]
+        if self.cfg["data"].get("flip", True):
+            if random.random() < 0.5:
+                arrays = [np.flip(a, 1).copy() for a in arrays]
+            if random.random() < 0.5:
+                arrays = [np.flip(a, 0).copy() for a in arrays]
         rgb, ir, valid, target = arrays
         train_cfg = self.cfg["training"]
         if random.random() < train_cfg["rgb_corruption_probability"]:

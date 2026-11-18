@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -63,6 +64,7 @@ XOFTR_METHODS = ("xoftr", "xoftr_fallback", "xoftr_pooled")
 MODEL_NAMES = ("rgb", "thermal", "early", "cmx", "cmx_gated")
 BACKBONES = ("mit_b0", "mit_b2")
 THERMAL_REPRS = ("color", "gray_clahe")
+STUDY_DEFAULTS = {"epochs": 15}   # epochs per run inside an ablation study (final runs use training.epochs)
 
 
 def normalize_config(cfg):
@@ -82,6 +84,11 @@ def normalize_config(cfg):
                                          if cfg["registration"]["weights"] == "finetuned"
                                          else "weights/weights_xoftr_640.ckpt")
     cfg["data"].setdefault("thermal_repr", "color")
+    cfg["data"].setdefault("flip", True)                 # random flips (the only augmentation in the vanilla baseline)
+    cfg["training"].setdefault("class_weights", True)    # False = plain unweighted cross-entropy
+    studies = cfg.setdefault("studies", {})
+    for key, value in STUDY_DEFAULTS.items():
+        studies.setdefault(key, copy.deepcopy(value))
     if cfg["data"]["thermal_repr"] not in THERMAL_REPRS:
         raise ValueError(f"data.thermal_repr must be one of {THERMAL_REPRS}")
     if cfg["model"].get("pretrained_file", "auto") in ("auto", "", None) or \
