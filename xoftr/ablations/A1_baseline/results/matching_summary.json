@@ -1,0 +1,10 @@
+{
+  "frames": 951,
+  "accepted": 51,
+  "accepted_without_fallback": 51,
+  "fallback_to_supplied": 0,
+  "rejected_sync_gap": 13,
+  "median_inliers": 454.0,
+  "median_disagreement_with_supplied_px": 913.072021484375,
+  "p90_disagreement_with_supplied_px": 1657.8313964843753
+}
