@@ -8,7 +8,8 @@
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{multirow}
-\usepackage{xcolor}
+\usepackage[table]{xcolor}
+\usepackage{array}
 \usepackage{url}
 \usepackage{algorithm}
 \usepackage{algpseudocode}
@@ -36,6 +37,11 @@
 \todo{email}}
 \and
 \IEEEauthorblockN{\todo{Member 3 Name}}
+\IEEEauthorblockA{\textit{Roll No. \todo{XXXX}}\\
+\textit{\todo{Department, University}}\\
+\todo{email}}
+\and
+\IEEEauthorblockN{\todo{Member 4 Name}}
 \IEEEauthorblockA{\textit{Roll No. \todo{XXXX}}\\
 \textit{\todo{Department, University}}\\
 \todo{email}}
@@ -192,12 +198,33 @@ pairs more than 0.1\,s apart have thermal switched off.
 All models use an ImageNet-pre-trained MiT-B0 encoder \cite{segformer} (channels 32/64/160/256, strides 4--32) and
 the SegFormer MLP decoder with a 5-class classifier. MiT-B0 was chosen because it is the smallest MiT encoder used by
 CMX, trains on a laptop GPU, and is a standard segmentation baseline.
-\begin{itemize}
-\item \textbf{RGB}: one encoder on RGB (the reference every fusion result is compared with).
-\item \textbf{Early fusion}: RGB, thermal and valid mask stacked as 7 input channels of one encoder.
-\item \textbf{Proposed (cmx\_vis)}: two encoders (RGB, thermal) with CMX rectification and fusion at each stage
-\cite{cmx}, a \emph{smoke-opacity head} and a per-pixel, per-stage thermal gate.
-\end{itemize}
+Table~\ref{tab:methods} lists the four compared models. They form a ladder of controlled comparisons: RGB only vs.\
+early fusion isolates the effect of adding thermal naively; the two RGB-only models differ only by CLAHE and smoke
+training; and the smoke-trained RGB model vs.\ the proposed model isolates the proposed fusion, because both see
+identical images and augmentation. The proposed model (cmx\_vis) uses two encoders (RGB, thermal) with CMX
+rectification and fusion at each stage \cite{cmx}, a \emph{smoke-opacity head} and a per-pixel, per-stage thermal gate.
+
+\begin{table}[t]
+\centering
+\caption{Compared methods: what each model receives, how it is trained, and why it is part of the comparison}
+\label{tab:methods}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}p{0.19\columnwidth}p{0.28\columnwidth}p{0.19\columnwidth}p{0.26\columnwidth}@{}}
+\toprule
+\textbf{Model} & \textbf{Input and fusion} & \textbf{Training} & \textbf{Why it is compared}\\
+\midrule
+\textbf{RGB only} (A1 baseline) & RGB image, one MiT-B0 encoder; no thermal & No augmentation & Reference: what RGB
+alone achieves on a new site\\
+\textbf{RGB + thermal, early fusion} (A1) & RGB, thermal and valid mask stacked as 7 input channels of one encoder & No
+augmentation; manual alignment & The simplest way to add thermal: does naive fusion help?\\
+\textbf{RGB only, smoke-trained} (A2) & RGB with CLAHE, one encoder; no thermal & Synthetic smoke, darkness, scale &
+Fair baseline for the claim: same training data as the proposed model\\
+\textbf{Proposed} (A2) & RGB + XoFTR-aligned thermal; two encoders, CMX fusion, smoke-gated thermal weight & As above +
+smoke-opacity supervision & Our method: any difference to the row above comes from the fusion\\
+\bottomrule
+\end{tabular}
+\end{table}
 The opacity head reads stage-1 RGB features and a dark-channel haze cue $D(x)=\min_{y\in\Omega(x)}\min_c I_c(y)$
 \cite{darkchannel} and predicts smoke opacity $\hat o\in[0,1]$ at 1/4 resolution (dilated residual blocks and an
 image-level branch, initialised to a dark-channel prior). At stage $s$ the thermal branch is scaled by
@@ -275,6 +302,12 @@ site shift: Active fire is 1.15--3.7\% of pixels; Warm is 1.4\% of validation pi
 test site is flown twice as high, yet its Active polygons are about twice as large (they include ash and grass
 around the flames); and 22--32\% of Active pixels lie outside the thermal camera's view, where fusion cannot help.
 
+
+\textbf{Synthetic smoke.} Table~\ref{tab:smoke} shows how the smoke is generated and how strong each test level is.
+Each 0.2 step in level adds about 0.13 mean opacity. Light and moderate smoke (0.4--0.6) barely change recall; recall
+falls once more than half of the scene is densely hidden (level $\geq$ 0.8), which is why level 0.8 is our ``heavy
+smoke'' test, and the fusion model falls faster than the RGB model.
+
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{class_distribution.pdf}
@@ -285,16 +318,57 @@ confused with.}
 
 \begin{table}[t]
 \centering
-\caption{Dataset split statistics (pixel shares in \%)}
+\caption{The two burn sites and the data split. Canopy = a forest burn; Graminoid = a grassland burn (``graminoid''
+means grass-like plants). Class columns give the share of pixels in \% (Smold. = Smoldering, Bg = Background,
+Unk. = Unknown).}
 \label{tab:data}
 \footnotesize
+\setlength{\tabcolsep}{2.8pt}
 \begin{tabular}{@{}lccccccc@{}}
 \toprule
-Split & Frames & Clips & Active & Smold. & Warm & Bg & Unk.\\
+\textbf{Split} & \textbf{Frames} & \textbf{Clips} & \textbf{Active} & \textbf{Smold.} & \textbf{Warm} & \textbf{Bg} &
+\textbf{Unk.}\\
 \midrule
-Canopy train & 427 & 17 & 1.80 & 11.26 & 12.38 & 72.59 & 1.96\\
-Canopy val & 69 & 4 & 1.15 & 3.24 & 1.38 & 93.64 & 0.59\\
-Graminoid test & 455 & 17 & 3.74 & 16.17 & 33.94 & 40.93 & 5.22\\
+\multicolumn{8}{@{}p{\dimexpr\columnwidth-2pt\relax}@{}}{\cellcolor{black!7}\textbf{Canopy} -- forest burn, drone at
+30--35\,m. Used to \textbf{train} the model and to \textbf{validate} (choose) it.}\\
+Train (Canopy) & 427 & 17 & 1.80 & 11.26 & 12.38 & 72.59 & 1.96\\
+Validation (Canopy) & 69 & 4 & 1.15 & 3.24 & 1.38 & 93.64 & 0.59\\
+\multicolumn{8}{@{}p{\dimexpr\columnwidth-2pt\relax}@{}}{\cellcolor{black!7}\textbf{Graminoid} -- grassland burn, drone
+at 61\,m. \textbf{Never seen in training}: the final test on a new site.}\\
+Test (Graminoid) & 455 & 17 & 3.74 & 16.17 & 33.94 & 40.93 & 5.22\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Synthetic smoke: how it is generated (top) and how strong each test level is (bottom). Opacity $o$: 0 = clear
+view, 1 = fully hidden. Smoke cover = share of pixels with visible smoke; dense smoke = share hidden by thick smoke.
+Recall = Active-fire recall on the unseen test site.}
+\label{tab:smoke}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}p{0.25\columnwidth}ccc>{\centering\arraybackslash}p{0.21\columnwidth}@{}}
+\toprule
+\multicolumn{5}{@{}l@{}}{\cellcolor{black!7}\textbf{How synthetic smoke is generated}}\\
+\textbf{How smoke is added} & \multicolumn{4}{p{0.68\columnwidth}@{}}{Each pixel is blended toward a smoke colour $A$:
+new $=(1-o)\times$ pixel $+\,o\times A$. $o=0$ leaves the pixel unchanged; $o=1$ replaces it with smoke.}\\
+\textbf{Training smoke} & \multicolumn{4}{p{0.68\columnwidth}@{}}{Three styles, used only in training (70\% of crops,
+random strength 0.2--0.9): soft elliptical plumes, a near-uniform veil and broad drifting billows; colour from white to
+grey-brown.}\\
+\textbf{Test smoke} & \multicolumn{4}{p{0.68\columnwidth}@{}}{A different, unseen style: fractal noise $n$ (four scales
+of smooth noise) gives $o=\min(1.6\times\text{level}\times n,\,0.97)$, blended toward a fixed light grey. Seeded from
+the image, so every model sees the same smoke.}\\
+\multicolumn{5}{@{}l@{}}{\cellcolor{black!7}\textbf{Smoke levels used in testing} (measured on the 69 validation
+images)}\\
+\textbf{Level} & \textbf{Mean $o$} & \textbf{Cover} & \textbf{Dense} & \textbf{Recall: RGB / Prop.}\\
+& & ($o>0.3$) & ($o>0.6$) & \\
+\midrule
+0 (clean) & 0 & 0\% & 0\% & 0.336 / 0.353\\
+0.4 (light haze) & 0.32 & 54\% & 1\% & 0.337 / 0.335\\
+0.6 (moderate) & 0.47 & 80\% & 27\% & 0.327 / 0.295\\
+0.8 (heavy, main test) & 0.62 & 90\% & 54\% & 0.266 / 0.211\\
+1.0 (very heavy) & 0.73 & 94\% & 70\% & 0.184 / 0.135\\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -390,20 +464,33 @@ Active band (ground truth) is far wider than the visible flames, which both mode
 
 \begin{table*}[t]
 \centering
-\caption{Active-fire segmentation (graminoid held out, argmax decoding). Val = Canopy validation, test = unseen
-Graminoid site; smoke = synthetic smoke at level 0.8 on the RGB image (generator not used in training).}
+\caption{Quantitative comparison of Active-fire segmentation performance. Rows report evaluation metrics grouped by evaluation condition; columns report the compared models (Table~\ref{tab:methods}). $\uparrow$ indicates that higher is better; the best result in each row is shown in bold. A1: baseline configuration without data augmentation, using the manually annotated homography. A2: smoke-augmented configuration (CLAHE, synthetic smoke, low-light and scale augmentation). Heavy smoke: synthetic smoke of severity 0.8 applied to the RGB modality by a generator disjoint from those used in training. All results use argmax decoding; ``--'' denotes not evaluated.}
 \label{tab:main}
 \footnotesize
-\begin{tabular}{@{}lcccccccccccc@{}}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}l p{0.36\textwidth} >{\centering\arraybackslash}p{0.10\textwidth}
+  >{\centering\arraybackslash}p{0.11\textwidth} >{\centering\arraybackslash}p{0.11\textwidth}
+  >{\centering\arraybackslash}p{0.12\textwidth}@{}}
 \toprule
-& \multicolumn{3}{c}{Validation (clean)} & Val smoke & \multicolumn{6}{c}{Test (clean)} & \multicolumn{2}{c}{Test smoke 0.8}\\
-\cmidrule(lr){2-4}\cmidrule(lr){5-5}\cmidrule(lr){6-11}\cmidrule(lr){12-13}
-Model & Recall & Prec. & mIoU & Recall & Recall & Prec. & F1 & IoU & mIoU & Frame rec. & Recall & Prec.\\
+\textbf{Metric} & \textbf{Definition} & \textbf{RGB only} (A1 baseline) & \textbf{RGB + thermal}, early fusion (A1)
+ & \textbf{RGB only}, smoke-trained (A2) & \textbf{Proposed:} XoFTR + gated CMX (A2)\\
 \midrule
-A1 RGB (vanilla) & \textbf{0.784} & 0.594 & 0.387 & -- & 0.384 & 0.654 & 0.484 & 0.319 & 0.251 & 0.950 & \textbf{0.271} & 0.705\\
-A1 RGB+T early fusion & 0.744 & 0.584 & 0.386 & -- & \textbf{0.402} & 0.630 & \textbf{0.491} & \textbf{0.325} & \textbf{0.280} & 0.934 & 0.228 & 0.768\\
-A2 RGB (CLAHE + smoke aug.) & 0.732 & 0.602 & 0.367 & \textbf{0.623} & 0.336 & 0.729 & 0.460 & 0.299 & 0.191 & 0.998 & 0.266 & 0.743\\
-A2 Proposed (XoFTR + gated CMX) & 0.677 & 0.598 & 0.370 & 0.498 & 0.353 & \textbf{0.737} & 0.478 & 0.314 & 0.262 & \textbf{1.000} & 0.211 & \textbf{0.831}\\
+\multicolumn{6}{@{}l}{\cellcolor{black!7}\textbf{In-domain validation, clean} (Canopy, 69 frames)}\\
+Recall $\uparrow$ & Fraction of ground-truth Active pixels detected, TP/(TP+FN) & \textbf{0.784} & 0.744 & 0.732 & 0.677\\
+Precision $\uparrow$ & Fraction of predicted Active pixels that are correct, TP/(TP+FP) & 0.594 & 0.584 & \textbf{0.602} & 0.598\\
+mIoU $\uparrow$ & Mean intersection-over-union over the five classes & \textbf{0.387} & 0.386 & 0.367 & 0.370\\
+\multicolumn{6}{@{}l}{\cellcolor{black!7}\textbf{In-domain validation, heavy smoke} (severity 0.8)}\\
+Recall $\uparrow$ & Fraction of ground-truth Active pixels detected, TP/(TP+FN) & -- & -- & \textbf{0.623} & 0.498\\
+\multicolumn{6}{@{}l}{\cellcolor{black!7}\textbf{Cross-site test, clean} (Graminoid, 455 frames)}\\
+Recall $\uparrow$ & Fraction of ground-truth Active pixels detected, TP/(TP+FN) & 0.384 & \textbf{0.402} & 0.336 & 0.353\\
+Precision $\uparrow$ & Fraction of predicted Active pixels that are correct, TP/(TP+FP) & 0.654 & 0.630 & 0.729 & \textbf{0.737}\\
+F1 (Dice) $\uparrow$ & Harmonic mean of precision and recall (Dice coefficient) & 0.484 & \textbf{0.491} & 0.460 & 0.478\\
+IoU $\uparrow$ & Intersection-over-union of predicted and ground-truth Active pixels & 0.319 & \textbf{0.325} & 0.299 & 0.314\\
+mIoU $\uparrow$ & Mean intersection-over-union over the five classes & 0.251 & \textbf{0.280} & 0.191 & 0.262\\
+Frame recall $\uparrow$ & Fraction of fire-containing frames with at least one detected Active region & 0.950 & 0.934 & 0.998 & \textbf{1.000}\\
+\multicolumn{6}{@{}l}{\cellcolor{black!7}\textbf{Cross-site test, heavy smoke} (severity 0.8)}\\
+Recall $\uparrow$ & Fraction of ground-truth Active pixels detected, TP/(TP+FN) & \textbf{0.271} & 0.228 & 0.266 & 0.211\\
+Precision $\uparrow$ & Fraction of predicted Active pixels that are correct, TP/(TP+FP) & 0.705 & 0.768 & 0.743 & \textbf{0.831}\\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -418,19 +505,20 @@ neither fusion model is more smoke-robust than its RGB counterpart.}
 
 \begin{table}[t]
 \centering
-\caption{Stress tests on the test site (Active recall / precision, argmax)}
+\caption{Stress tests on the unseen test site: Active-fire recall / precision of the two A2 models (argmax). See
+Table~\ref{tab:smoke} for the smoke terms.}
 \label{tab:robust}
 \footnotesize
-\begin{tabular}{@{}lcc@{}}
+\begin{tabular}{@{}p{0.21\columnwidth}p{0.33\columnwidth}cc@{}}
 \toprule
-Condition & A2 RGB & A2 Proposed\\
+\textbf{Condition} & \textbf{What it simulates} & \textbf{RGB only} & \textbf{Proposed}\\
 \midrule
-Clean & 0.336 / 0.729 & 0.353 / 0.737\\
-Smoke 0.6 & 0.328 / 0.720 & 0.295 / 0.809\\
-Smoke 0.8 & 0.266 / 0.743 & 0.211 / 0.831\\
-Smoke 0.8 at dusk & 0.222 / 0.731 & 0.205 / 0.831\\
-Thermal removed & (no thermal) & 0.374 / 0.685\\
-Thermal shifted 20\,px & (no thermal) & 0.344 / 0.734\\
+Clean & The original test images & 0.336 / 0.729 & 0.353 / 0.737\\
+Smoke 0.6 & Moderate smoke over the scene & 0.328 / 0.720 & 0.295 / 0.809\\
+Smoke 0.8 & Heavy smoke (main stress test) & 0.266 / 0.743 & 0.211 / 0.831\\
+Smoke 0.8 at dusk & Heavy smoke in evening light (50\% darker) & 0.222 / 0.731 & 0.205 / 0.831\\
+Thermal removed & Thermal camera unavailable & (no thermal) & 0.374 / 0.685\\
+Thermal shifted 20\,px & RGB--thermal misalignment of 20\,px & (no thermal) & 0.344 / 0.734\\
 \bottomrule
 \end{tabular}
 \end{table}
