@@ -123,6 +123,17 @@ def normalize_config(cfg):
     limit = cfg["training"]["visibility_ignore_dark"]
     if limit is not None and not 0 <= limit <= 1:
         raise ValueError("training.visibility_ignore_dark must be in [0, 1] or null")
+    # Optional A2 keys, validated only when set (no defaults written, so the run names of existing runs do not change):
+    #   training.smoke_kinds      training smoke generators drawn at random (dataset.TRAINING_SMOKE; absent = ["plume"])
+    #   training.visibility_dice  weight of the soft-Dice term of the visibility loss (absent = 0)
+    #   model.visibility_head     "light" (absent; the original 2-conv head) or "context" (dilated + image-level head)
+    kinds = cfg["training"].get("smoke_kinds")
+    if kinds is not None and (not kinds or not set(kinds) <= {"plume", "veil", "billow"}):
+        raise ValueError('training.smoke_kinds must be a non-empty list of "plume", "veil", "billow"')
+    if cfg["training"].get("visibility_dice", 0.0) < 0:
+        raise ValueError("training.visibility_dice must be >= 0")
+    if cfg["model"].get("visibility_head", "light") not in ("light", "context"):
+        raise ValueError('model.visibility_head must be "light" or "context"')
     # RGB-only CLAHE (lightness channel) on the network input, applied after any degradation. Random scale range.
     cfg["data"].setdefault("rgb_clahe", False)
     cfg["data"].setdefault("scale_range", [1.0, 1.0])

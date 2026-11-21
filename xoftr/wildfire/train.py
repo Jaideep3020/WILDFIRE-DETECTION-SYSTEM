@@ -51,20 +51,40 @@ def selection_score(val, training):
     return recall if (precision or 0.0) >= floor else recall - 1.0
 
 
-def visibility_loss(aux, smoke, mask=None):
+DICE_CUT = 0.3   # opacity above which a pixel counts as "smoke" for the Dice term (same cut as the smoke-map IoU)
+
+
+def visibility_loss(aux, smoke, mask=None, dice_weight=0.0):
     """BCE between the predicted smoke opacity (cmx_vis visibility head, 1/4 resolution) and the exact opacity of the
     synthetic training smoke (area-downsampled; 0 where no smoke was added). mask (B,1,H,W): 1 = supervise, 0 = skip
     (pixels that probably hold real smoke, see TrainingDataset); a 1/4-resolution cell is supervised when most of it
-    is. None for models without the head."""
+    is. None for models without the head.
+
+    dice_weight > 0 adds a soft Dice term (1 - 2*sum(p*b) / (sum(p) + sum(b))) on the same pixels, where b is the
+    BINARISED target (opacity > DICE_CUT): Dice only teaches WHERE the smoke is, while BCE alone sets HOW DENSE it is.
+    (Dice on the soft opacity itself would push predictions above the exact opacity and toward 0/1, breaking the
+    calibration the gates rely on.) Per sample, averaged over the samples whose smoke covers at least 1% of the
+    supervised cells: BCE alone lets the head score well by predicting little smoke everywhere, Dice is driven by the
+    smoke region; smoke-free samples get BCE only, since Dice with an empty target would punish any small
+    prediction and fight the dark-channel prior of the context head on clear images."""
     logits = (aux or {}).get("opacity_logits")
     if logits is None or smoke is None:
         return None
     target = F.interpolate(smoke.float(), size=logits.shape[-2:], mode="area").clamp(0, 1)
     loss = F.binary_cross_entropy_with_logits(logits.float(), target, reduction="none")
     if mask is None:
-        return loss.mean()
-    weight = (F.interpolate(mask.float(), size=logits.shape[-2:], mode="area") > 0.5).float()
-    return (loss * weight).sum() / weight.sum().clamp(min=1.0)
+        weight = torch.ones_like(target)
+    else:
+        weight = (F.interpolate(mask.float(), size=logits.shape[-2:], mode="area") > 0.5).float()
+    total = (loss * weight).sum() / weight.sum().clamp(min=1.0)
+    if dice_weight > 0:
+        p = (torch.sigmoid(logits.float()) * weight).flatten(1)
+        b = ((target > DICE_CUT).float() * weight).flatten(1)
+        smoky = b.sum(1) >= 0.01 * weight.flatten(1).sum(1).clamp(min=1.0)
+        if smoky.any():
+            dice = (2 * (p * b).sum(1) + 1.0) / (p.sum(1) + b.sum(1) + 1.0)
+            total = total + dice_weight * (1 - dice[smoky]).mean()
+    return total
 
 
 def validate(model, records, cfg, device):
@@ -138,7 +158,8 @@ def train(cfg, records, resume=False):
                 logits, aux = model(batch["rgb"], batch["ir"], batch["valid"], batch["reliability"],
                                     haze=batch.get("haze"), return_aux=True)
                 loss = segmentation_loss(logits.float(), batch["target"], weights, t["dice_weight"])
-                visibility = visibility_loss(aux, batch.get("smoke"), batch.get("smoke_mask"))
+                visibility = visibility_loss(aux, batch.get("smoke"), batch.get("smoke_mask"),
+                                             t.get("visibility_dice", 0.0))
                 if visibility is not None and t.get("visibility_weight", 0.0) > 0:
                     loss = loss + t["visibility_weight"] * visibility
             if visibility is not None:

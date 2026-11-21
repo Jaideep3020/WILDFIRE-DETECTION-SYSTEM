@@ -20,7 +20,11 @@ ALIGNMENT = {"registration.method": "xoftr_pooled", "registration.clahe": False,
 
 # [2] Training-time degradation: smoke plumes (exact opacity recorded), low light, altitude change; labels under
 #     dense smoke outside the thermal view are ignored (nothing can see the material there).
-DEGRADATION = {"training.smoke_probability": 0.5, "training.smoke_severity": [0.2, 0.9],
+#     v2 (after the claim check: the v1 visibility head predicted almost no smoke on the unseen test smoke, smoke-map
+#     IoU 0.04): three training smoke generators instead of one (soft plumes, a near-uniform veil, a broad drifting
+#     cloud; none is the test generator) and smoke on 70% of crops instead of 50%.
+DEGRADATION = {"training.smoke_probability": 0.7, "training.smoke_kinds": ["plume", "veil", "billow"],
+               "training.smoke_severity": [0.2, 0.9],
                "training.dark_probability": 0.2, "training.dark_severity": [0.2, 0.7],
                "training.smoke_label_policy": "footprint", "training.smoke_ignore_opacity": 0.6,
                "data.scale_range": [0.6, 1.4]}
@@ -37,7 +41,10 @@ COMMON = {**studies.VANILLA, **DEGRADATION, **DETECTION}
 
 # [5] Proposed: CMX two-stream fusion, per-stage gate = alignment trust x sigma(net(features, predicted smoke opacity)),
 #     the visibility head supervised with the exact synthetic smoke opacity.
-PROPOSED = {**COMMON, **CLAHE, **ALIGNMENT, "model.name": "cmx_vis", "training.visibility_weight": 0.5}
+#     v2: a wider-context visibility head (dilated convolutions + an image-level branch; smoke is a broad veil) and a
+#     stronger visibility loss (weight 1.0 instead of 0.5, plus a soft-Dice term so "no smoke anywhere" cannot win).
+PROPOSED = {**COMMON, **CLAHE, **ALIGNMENT, "model.name": "cmx_vis", "model.visibility_head": "context",
+            "training.visibility_weight": 1.0, "training.visibility_dice": 1.0}
 
 # (name, group, label, overrides, evaluation suite)
 SETTINGS = [

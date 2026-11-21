@@ -305,6 +305,63 @@ def synthetic_plume(image, severity):
     return smoky, opacity
 
 
+def _random_smoke_colour():
+    """White through grey to brownish smoke colour (RGB float32), numpy global random state."""
+    grey = np.random.uniform(110, 235)
+    return np.clip(grey + np.array([np.random.uniform(0, 25), np.random.uniform(-5, 10),
+                                    np.random.uniform(-25, 0)]), 0, 255).astype(np.float32)
+
+
+def _blend_smoke(image, opacity):
+    colour = _random_smoke_colour()
+    return np.uint8(np.clip(image * (1 - opacity[..., None]) + colour * opacity[..., None], 0, 255))
+
+
+def synthetic_veil(image, severity):
+    """TRAINING-ONLY smoke: a near-uniform veil over the whole image (the camera inside or above a smoke layer), with
+    a gentle linear ramp in a random direction and a faint texture. Teaches the visibility head that smoke can cover
+    everything, not only blobs. Returns (smoky image, opacity map (H, W) float32), peak opacity <= 0.95."""
+    h, w = image.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    angle = np.random.uniform(0, 2 * np.pi)
+    ramp = np.cos(angle) * (xx / max(1, w - 1) - 0.5) + np.sin(angle) * (yy / max(1, h - 1) - 0.5)
+    sh, sw = max(4, h // 32), max(4, w // 32)
+    texture = cv2.resize(np.random.rand(sh, sw).astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+    density = np.random.uniform(0.6, 1.0) + np.random.uniform(0.0, 0.5) * ramp + 0.1 * (texture - 0.5)
+    opacity = np.clip(severity * density, 0, 0.95).astype(np.float32)
+    return _blend_smoke(image, opacity), opacity
+
+
+def synthetic_billow(image, severity):
+    """TRAINING-ONLY smoke: a broad, irregular drifting cloud. Gaussian-smoothed white noise (a different spectrum
+    from the test generator's bicubic octave noise), stretched along a random wind direction and shaped by a random
+    gamma, so the coverage ranges from patchy to almost full. Returns (smoky image, opacity map (H, W) float32)."""
+    h, w = image.shape[:2]
+    sh, sw = max(16, h // 8), max(16, w // 8)
+    noise = np.random.randn(sh, sw).astype(np.float32)
+    sigma = np.random.uniform(0.04, 0.15) * max(sh, sw)
+    field = cv2.GaussianBlur(noise, (0, 0), sigmaX=sigma * np.random.uniform(1.0, 3.0), sigmaY=sigma)
+    rotation = cv2.getRotationMatrix2D((sw / 2, sh / 2), np.random.uniform(0, 180), 1.0)
+    field = cv2.warpAffine(field, rotation, (sw, sh), borderMode=cv2.BORDER_REFLECT)
+    low, high = np.percentile(field, [2, 98])
+    field = np.clip((field - low) / max(1e-6, float(high - low)), 0, 1) ** np.random.uniform(0.5, 1.5)
+    density = cv2.resize(field.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+    opacity = np.clip(severity * density, 0, 0.95).astype(np.float32)
+    return _blend_smoke(image, opacity), opacity
+
+
+TRAINING_SMOKE = {"plume": "synthetic_plume", "veil": "synthetic_veil", "billow": "synthetic_billow"}
+
+
+def training_smoke(image, severity, kind="plume"):
+    """TRAINING-ONLY smoke of the given kind (training.smoke_kinds): returns (smoky image, exact opacity map).
+    None of these is the test-time generator (smoke_opacity), so the test smoke stays unseen. The generator is looked
+    up by name at call time (so tests can replace it)."""
+    if kind not in TRAINING_SMOKE:
+        raise ValueError(f"Unknown training smoke kind {kind!r}; expected one of {sorted(TRAINING_SMOKE)}")
+    return globals()[TRAINING_SMOKE[kind]](image, severity)
+
+
 def clahe_rgb(image, clip_limit=2.0, grid=8):
     """CLAHE on the lightness channel of an RGB uint8 image (colours kept). Local contrast for low visibility."""
     lab = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_RGB2LAB)
@@ -402,7 +459,9 @@ class TrainingDataset(Dataset):
             rgb = corrupt_rgb(rgb, random.choice(["fog", "dark", "blur"]), random.uniform(0.1, 0.5))
         opacity = np.zeros(target.shape, np.float32)
         if random.random() < train_cfg.get("smoke_probability", 0.0):
-            rgb, opacity = synthetic_plume(rgb, random.uniform(*train_cfg.get("smoke_severity", (0.2, 0.9))))
+            kinds = list(train_cfg.get("smoke_kinds", ["plume"]))
+            kind = kinds[0] if len(kinds) == 1 else random.choice(kinds)   # one kind: same random stream as before
+            rgb, opacity = training_smoke(rgb, random.uniform(*train_cfg.get("smoke_severity", (0.2, 0.9))), kind)
         if random.random() < train_cfg.get("dark_probability", 0.0):
             rgb = corrupt_rgb(rgb, "dark", random.uniform(*train_cfg.get("dark_severity", (0.2, 0.7))))
         if random.random() < train_cfg["thermal_dropout"]:

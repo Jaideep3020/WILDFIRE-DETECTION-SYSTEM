@@ -219,6 +219,113 @@ def test_training_plume_returns_its_exact_opacity_and_differs_from_the_test_smok
     assert not np.array_equal(plume, corrupt_rgb(image, "smoke", 0.9))
 
 
+def test_new_training_smokes_return_exact_opacity_and_differ_from_the_test_smoke():
+    import numpy as np
+    from wildfire.dataset import TRAINING_SMOKE, corrupt_rgb, smoke_opacity, training_smoke
+    image = np.full((96, 160, 3), 40, np.uint8)
+    test = smoke_opacity(image, 0.8)
+    for kind in TRAINING_SMOKE:
+        np.random.seed(3)
+        smoky, opacity = training_smoke(image, 0.8, kind)
+        assert smoky.shape == image.shape and smoky.dtype == np.uint8 and opacity.shape == image.shape[:2], kind
+        assert opacity.dtype == np.float32 and 0 <= opacity.min() and opacity.max() <= 0.95, kind
+        assert opacity.max() > 0.3, kind                                       # visible smoke at level 0.8
+        assert np.abs(opacity - test).mean() > 0.05, kind                      # not the test generator
+        assert not np.array_equal(smoky, corrupt_rgb(image, "smoke", 0.8)), kind
+        np.random.seed(3)
+        assert np.array_equal(training_smoke(image, 0.8, kind)[1], opacity), kind   # reproducible from the seed
+        np.random.seed(3)
+        assert training_smoke(image, 0.0, kind)[1].max() == 0, kind           # level 0 = no smoke
+    np.random.seed(0)
+    veil = training_smoke(image, 0.8, "veil")[1]
+    assert (veil > 0.15).mean() > 0.95 and (veil > 0.3).mean() > 0.6         # a veil covers almost everything
+    with pytest.raises(ValueError):
+        training_smoke(image, 0.5, "fog")
+
+
+def test_smoke_kinds_default_keeps_the_plume_and_a_mix_uses_every_kind(tmp_path, scfg, monkeypatch):
+    import numpy as np
+    from wildfire import dataset
+    from wildfire.registration import prepare_cache
+    records = prepare_cache(scfg, make_records(tmp_path))
+    used = []
+    for name in ("synthetic_plume", "synthetic_veil", "synthetic_billow"):
+        monkeypatch.setattr(dataset, name, lambda image, s, name=name: (used.append(name), (image, np.zeros(image.shape[:2], np.float32)))[1])
+    cfg = copy.deepcopy(scfg)
+    cfg["training"].update(smoke_probability=1.0)
+    for i in range(6):
+        dataset.TrainingDataset(records, cfg)[i % len(records)]
+    assert set(used) == {"synthetic_plume"}                                    # absent smoke_kinds = v1 behaviour
+    used.clear()
+    cfg["training"]["smoke_kinds"] = ["plume", "veil", "billow"]
+    random.seed(0)
+    for i in range(30):
+        dataset.TrainingDataset(records, cfg)[i % len(records)]
+    assert set(used) == {"synthetic_plume", "synthetic_veil", "synthetic_billow"}
+
+
+def test_new_a2_keys_are_validated_but_leave_existing_run_names_alone(scfg):
+    old = studies.configure(scfg, studies.VANILLA, "graminoid", 1)
+    assert "smoke_kinds" not in old["training"] and "visibility_head" not in old["model"]   # no new defaults
+    for key, value in (("training.smoke_kinds", ["fog"]), ("training.smoke_kinds", []),
+                       ("training.visibility_dice", -1), ("model.visibility_head", "huge")):
+        with pytest.raises(ValueError):
+            studies.configure(scfg, {**studies.VANILLA, key: value}, "graminoid", 1)
+    new = studies.configure(scfg, {**studies.VANILLA, "model.visibility_head": "context"}, "graminoid", 1)
+    assert new["run_name"] != old["run_name"]
+
+
+def test_context_visibility_head_starts_from_the_dark_channel_prior(scfg):
+    from wildfire.model import ContextVisibilityHead, WildfireCMX
+    from wildfire.train import visibility_loss
+    head = ContextVisibilityHead(32)
+    features = torch.randn(2, 32, 16, 16)
+    clear, hazy = torch.zeros(2, 1, 16, 16), torch.full((2, 1, 16, 16), 0.7)
+    assert torch.sigmoid(head(features, clear)).max() < 0.1                    # clear scene: little smoke
+    assert torch.sigmoid(head(features, hazy)).min() > 0.85                    # dense haze: smoke, before training
+    cfg = copy.deepcopy(scfg)
+    cfg["model"].update(name="cmx_vis", visibility_head="context")
+    torch.manual_seed(0)
+    model = WildfireCMX(normalize_config(cfg), initialize_pretrained=False)
+    assert isinstance(model.visibility_head, ContextVisibilityHead)
+    rgb, ir = torch.randn(2, 3, 64, 64), torch.randn(2, 3, 64, 64)
+    valid, reliability, haze = torch.ones(2, 1, 64, 64), torch.ones(2), torch.rand(2, 1, 64, 64)
+    smoke = torch.zeros(2, 1, 64, 64)
+    smoke[:, :, :32] = 0.9
+    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+    losses = []
+    for _ in range(25):
+        optimizer.zero_grad()
+        _, aux = model(rgb, ir, valid, reliability, haze=haze, return_aux=True)
+        loss = visibility_loss(aux, smoke, dice_weight=1.0)
+        loss.backward()
+        optimizer.step()
+        losses.append(float(loss))
+    assert aux["opacity_logits"].shape == (2, 1, 16, 16) and losses[-1] < 0.8 * losses[0]
+    assert model.visibility_head.out.weight.grad is not None                    # the correction path learns
+
+
+def test_visibility_dice_term_punishes_predicting_no_smoke():
+    from wildfire.train import visibility_loss
+    smoke = torch.zeros(1, 1, 64, 64)
+    smoke[..., :16, :] = 0.9                                                   # smoke on a quarter of the image
+    nothing = {"opacity_logits": torch.full((1, 1, 16, 16), -4.0)}
+    right = {"opacity_logits": torch.full((1, 1, 16, 16), -4.0)}
+    right["opacity_logits"][..., :4, :] = 3.0
+    assert visibility_loss(nothing, smoke, dice_weight=0.0) == visibility_loss(nothing, smoke)   # default unchanged
+    gap_bce = visibility_loss(nothing, smoke) - visibility_loss(right, smoke)
+    gap_dice = visibility_loss(nothing, smoke, dice_weight=1.0) - visibility_loss(right, smoke, dice_weight=1.0)
+    assert gap_dice > gap_bce + 0.5                                            # Dice adds ~1 for missing all smoke
+    mask = torch.zeros(1, 1, 64, 64)
+    mask[..., 32:, :] = 1                                                      # supervise only the smoke-free half
+    assert visibility_loss(nothing, smoke, mask, dice_weight=1.0) < 0.1        # nothing to find there: no penalty
+    # Dice uses the binarised target (opacity > 0.3), so light smoke is calibrated by BCE alone: for a faint veil
+    # the Dice term is off and the optimum stays at the exact opacity (soft Dice would push it upward)
+    faint = torch.full((1, 1, 64, 64), 0.2)
+    exact = {"opacity_logits": torch.full((1, 1, 16, 16), float(torch.logit(torch.tensor(0.2))))}
+    assert torch.isclose(visibility_loss(exact, faint, dice_weight=1.0), visibility_loss(exact, faint))
+
+
 def test_footprint_label_rule_ignores_dense_smoke_only_outside_the_thermal_view(tmp_path, scfg, monkeypatch):
     import numpy as np
     from wildfire import dataset
@@ -529,7 +636,28 @@ def test_a2_checks_and_study_end_to_end(tmp_path, scfg, monkeypatch):
             assert "outside_reference_footprint" in metrics and "operating_point" in metrics
         proposed = root / a2["runs"][1]["run_names"][0]
         assert read_json(proposed / "config.json")["model"]["name"] == "cmx_vis"
-        assert read_json(proposed / "config.json")["training"]["visibility_weight"] == 0.5
+        proposed_cfg = read_json(proposed / "config.json")
+        assert proposed_cfg["training"]["visibility_weight"] == 1.0 and proposed_cfg["training"]["visibility_dice"] == 1.0
+        assert proposed_cfg["model"]["visibility_head"] == "context"
+        assert proposed_cfg["training"]["smoke_kinds"] == ["plume", "veil", "billow"]
+        # F0/F4 visibility-head check on the trained proposed model
+        import sys
+        sys.path.insert(0, str(PROJECT / "ablations" / "A2_smoke_aware_fusion"))
+        from diagnose_visibility import diagnose
+        result, lines = diagnose(proposed, images=1, device=torch.device("cpu"))
+        assert set(result["conditions"]) == {"none", "train_plume", "train_veil", "train_billow", "test_0.5",
+                                             "test_0.8", "haze_cue_only_test_0.8"}
+        conditions = result["conditions"]
+        assert conditions["none"]["true_mean"] == 0 and conditions["test_0.8"]["true_mean"] > conditions["test_0.5"]["true_mean"]
+        assert isinstance(result["pass"], bool) and any("haze cue only" in line for line in lines)
+        # a head that predicts dense smoke everywhere must NOT pass, even though its IoU/MAE look fine at level 0.8
+        import numpy as np
+        from wildfire import inference
+        monkeypatch.setattr(inference, "predict_tiled", lambda m, d, c, dev, with_opacity=False:
+                            (None, np.full(d["rgb"].shape[:2], 0.6, np.float32)))
+        constant, _ = diagnose(proposed, images=1, device=torch.device("cpu"))
+        assert not constant["pass"] and not constant["rules"]["none: mean prediction < 0.15"]
+        assert not constant["rules"]["test_0.5: inside - outside >= 0.15"]
         assert read_json(proposed / "evaluation" / "test_smoke_0.8" / "metrics.json")["visibility_estimation"] is not None
         assert read_json(root / a2["runs"][0]["run_names"][0] / "evaluation" / "test_smoke_0.8" / "metrics.json")[
             "visibility_estimation"] is None                                      # RGB model has no smoke head

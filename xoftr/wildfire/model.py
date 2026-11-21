@@ -50,6 +50,49 @@ class VisibilityHead(nn.Module):
         return self.net(torch.cat([features, haze], dim=1))
 
 
+class ContextVisibilityHead(nn.Module):
+    """Wider-context smoke-opacity head (cmx_vis, model.visibility_head = "context").
+
+    Smoke is a broad, low-frequency veil, so a pixel's opacity is judged from a large neighbourhood: a 3x3 stem,
+    three dilated residual blocks (dilation 2, 4, 8: about 120 input pixels of context at 1/4 resolution) and an
+    image-level branch (global average, broadcast back). Inputs: stage-1 RGB features, the haze cue and a smoothed
+    haze cue (9x9 mean at 1/4 resolution). GroupNorm, since training batches are small. Same interface and output
+    as VisibilityHead (logits at 1/4 resolution).
+
+    Dark-channel prior path: the output is prior + correction, where prior = scale x (smoothed haze - offset)
+    (learnable scale 8 and offset 0.35 at the start: sigmoid gives ~0.06 on a clear scene and ~0.9 under dense haze)
+    and the correction from the features starts at exactly zero. F0 showed why: the v1 head ignored the haze cue and
+    found 6% of the unseen test smoke, while the dark channel alone found 93%. The head now starts from the physical
+    cue and learns where it is wrong (bright flames and sky also raise the dark channel)."""
+
+    def __init__(self, channels, hidden=64, dilations=(2, 4, 8)):
+        super().__init__()
+        self.stem = nn.Sequential(nn.Conv2d(channels + 2, hidden, kernel_size=3, padding=1),
+                                  nn.GroupNorm(8, hidden), nn.ReLU(inplace=True))
+        self.blocks = nn.ModuleList(
+            nn.Sequential(nn.Conv2d(hidden, hidden, kernel_size=3, padding=d, dilation=d),
+                          nn.GroupNorm(8, hidden), nn.ReLU(inplace=True)) for d in dilations)
+        self.image_level = nn.Sequential(nn.AdaptiveAvgPool2d(1), nn.Conv2d(hidden, hidden, kernel_size=1),
+                                         nn.ReLU(inplace=True))
+        self.out = nn.Conv2d(hidden, 1, kernel_size=1)
+        nn.init.zeros_(self.out.weight)
+        nn.init.zeros_(self.out.bias)
+        self.prior_scale = nn.Parameter(torch.tensor(8.0))
+        self.prior_offset = nn.Parameter(torch.tensor(0.35))
+
+    def forward(self, features, haze):
+        smooth = F.avg_pool2d(haze, kernel_size=9, stride=1, padding=4, count_include_pad=False)
+        x = self.stem(torch.cat([features, haze, smooth], dim=1))
+        for block in self.blocks:
+            x = x + block(x)
+        x = x + self.image_level(x)
+        prior = self.prior_scale * (smooth - self.prior_offset)
+        return prior + self.out(x)
+
+
+VISIBILITY_HEADS = {"light": VisibilityHead, "context": ContextVisibilityHead}
+
+
 class VisibilityGate(nn.Module):
     """Per-pixel weight of the thermal branch at one encoder stage (cmx_vis).
 
@@ -87,7 +130,7 @@ class WildfireCMX(nn.Module):
             # RGB(3) + thermal(3) + validity(1) stacked at the input of a single encoder.
             self.early_embed = nn.Conv2d(7, channels[0], kernel_size=7, stride=4, padding=3)
         if self.mode == "cmx_vis":
-            self.visibility_head = VisibilityHead(channels[0])
+            self.visibility_head = VISIBILITY_HEADS[cfg["model"].get("visibility_head", "light")](channels[0])
             self.gate_heads = nn.ModuleList(VisibilityGate(c) for c in channels)
         if initialize_pretrained and cfg["model"]["pretrained"]:
             self.load_imagenet(cfg["model"]["pretrained_file"])
