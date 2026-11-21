@@ -386,14 +386,36 @@ def model_inputs(rgb, ir, cfg):
     return rgb, thermal_representation(ir, cfg["data"].get("thermal_repr", "color")), haze
 
 
+def palette_to_heat(ir):
+    """Approximate heat (0 = cold, 1 = hottest) from HotSight's colour-palette thermal image (HxWx3 uint8 RGB).
+
+    The palette (read off the images; HotSight does not document it): cooler areas are drawn in greyscale, warmer
+    areas follow a colour ramp blue -> cyan -> green -> yellow -> red, and saturated hot cores are white. So:
+    grey pixels -> 0 .. 0.25 by brightness; coloured pixels -> 0.25 .. 0.9 by hue along the ramp (blue = cool,
+    red = hot); near-white pixels -> 1.0. Black (outside the thermal view) -> 0. The camera rescales colours per
+    frame (automatic gain), so this is a relative heat, not a temperature."""
+    hsv = cv2.cvtColor(np.ascontiguousarray(ir), cv2.COLOR_RGB2HSV).astype(np.float32)
+    hue = hsv[..., 0] * 2.0                     # degrees, 0..360
+    sat, val = hsv[..., 1] / 255.0, hsv[..., 2] / 255.0
+    hue = np.where(hue > 300, 0.0, hue)         # magenta wraps to red
+    ramp = np.clip((240.0 - hue) / 240.0, 0, 1)                            # blue 240 -> 0, red 0 -> 1
+    heat = np.where(sat > 0.35, 0.25 + 0.65 * ramp, 0.25 * val)            # coloured ramp vs greyscale
+    heat = np.where((sat <= 0.15) & (val > 0.9), 1.0, heat)                # saturated white core
+    return heat.astype(np.float32)
+
+
 def thermal_representation(ir, mode):
     """Optional thermal pre-processing ablation. Input/output: HxWx3 uint8 (already warped).
 
     gray_clahe = [grayscale, CLAHE(grayscale), gradient magnitude]. Grayscale of a colour
     palette is an image-processing feature, not a temperature; treat it as an ablation only.
+    heat = palette_to_heat (one relative-heat channel) repeated over the three input channels.
     """
     if mode == "color":
         return ir
+    if mode == "heat":
+        h = np.uint8(np.round(palette_to_heat(ir) * 255))
+        return np.stack([h, h, h], axis=2)
     gray = cv2.cvtColor(np.ascontiguousarray(ir), cv2.COLOR_RGB2GRAY)
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
     gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
@@ -464,14 +486,29 @@ class TrainingDataset(Dataset):
             rgb, opacity = training_smoke(rgb, random.uniform(*train_cfg.get("smoke_severity", (0.2, 0.9))), kind)
         if random.random() < train_cfg.get("dark_probability", 0.0):
             rgb = corrupt_rgb(rgb, "dark", random.uniform(*train_cfg.get("dark_severity", (0.2, 0.7))))
-        if random.random() < train_cfg["thermal_dropout"]:
+        # training.rgb_dropout (absent = off): the RGB is fully hidden, as by smoke of opacity 1 (uniform smoke colour);
+        # the visibility head is told so (opacity target 1 on every supervised pixel) and the footprint rule below
+        # removes the labels outside the thermal view. Thermal is never dropped on the same crop. The random draw is
+        # made only when the key is set, so the random stream of every earlier run is unchanged.
+        rgb_dropped = train_cfg.get("rgb_dropout", 0.0) > 0 and random.random() < train_cfg["rgb_dropout"]
+        if rgb_dropped:
+            rgb = np.full_like(rgb, 200)
+            opacity = np.ones(target.shape, np.float32)
+            supervise = target != 255
+        view = valid.copy()   # the thermal view before dropout (training.dropout_keeps_view_labels)
+        if random.random() < train_cfg["thermal_dropout"] and not rgb_dropped:
             valid[:] = 0
-        if train_cfg.get("smoke_label_policy", "keep") == "footprint":
+        if train_cfg.get("smoke_label_policy", "keep") == "footprint" or rgb_dropped:
             # Where dense smoke hides the RGB and there is no thermal, the material cannot be assessed: no loss there
             # (the dataset's own rule labels such regions "unknown"). Inside the thermal view the true class is kept.
+            seen = view if train_cfg.get("dropout_keeps_view_labels", False) else valid
             target = target.copy()
-            target[(opacity > train_cfg.get("smoke_ignore_opacity", 0.6)) & (valid == 0)] = 255
+            target[(opacity > train_cfg.get("smoke_ignore_opacity", 0.6)) & (seen == 0)] = 255
         rgb, ir, haze = model_inputs(rgb, ir, self.cfg)
+        # training.thermal_gain_aug (probability, absent = off): random gain/offset on the thermal input, imitating
+        # the camera's per-frame automatic gain so the model does not rely on exact palette values.
+        if random.random() < train_cfg.get("thermal_gain_aug", 0.0):
+            ir = np.uint8(np.clip(ir.astype(np.float32) * random.uniform(0.8, 1.2) + random.uniform(-25, 25), 0, 255))
         return {"rgb": image_tensor(rgb), "ir": image_tensor(ir),
                 "valid": torch.from_numpy(valid[None].astype(np.float32)),
                 "reliability": torch.tensor(float(d["reliability"]), dtype=torch.float32),

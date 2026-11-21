@@ -1,6 +1,7 @@
 """Official CMX MiT-B0 modules, with an explicit optional reliability-gating extension."""
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import torch
@@ -103,15 +104,49 @@ class VisibilityGate(nn.Module):
     Thermal is never used where alignment is invalid.
     """
 
-    def __init__(self, channels, hidden=32):
+    def __init__(self, channels, hidden=32, opacity_term=False):
         super().__init__()
         self.net = nn.Sequential(nn.Conv2d(2 * channels + 2, hidden, kernel_size=1), nn.ReLU(inplace=True),
                                  nn.Conv2d(hidden, 1, kernel_size=3, padding=1))
-        nn.init.zeros_(self.net[-1].weight)
         nn.init.constant_(self.net[-1].bias, 2.0)
+        self.opacity_term = opacity_term
+        if opacity_term:
+            # model.gate_opacity_term (PLAN_V3 change 4): z = net(...) + kappa * (opacity - 0.5), kappa = softplus(rho)
+            # >= 0, starting at kappa = 1 (a weak prior: more thermal where smoke hides RGB). The last conv starts at
+            # small random weights instead of zeros, so its first layer gets a gradient from the start.
+            nn.init.normal_(self.net[-1].weight, 0.0, 1e-2)
+            self.rho = nn.Parameter(torch.tensor(math.log(math.e - 1.0)))
+        else:
+            nn.init.zeros_(self.net[-1].weight)
+
+    @property
+    def kappa(self):
+        return F.softplus(self.rho) if self.opacity_term else None
 
     def forward(self, rgb, ir, haze, trust):
-        return trust * torch.sigmoid(self.net(torch.cat([rgb, ir, haze, trust], dim=1)))
+        z = self.net(torch.cat([rgb, ir, haze, trust], dim=1))
+        if self.opacity_term:
+            z = z + self.kappa * (haze - 0.5)
+        return trust * torch.sigmoid(z)
+
+
+class ThermalAuxHead(nn.Module):
+    """Auxiliary 5-class head on the THERMAL stream alone (cmx_vis, training.thermal_aux_weight > 0).
+
+    Each stage's thermal features (before gating) -> 1x1 conv to `dim`, upsampled to 1/4 resolution and summed, ReLU,
+    1x1 conv to 5 classes. Trained inside the thermal view only, so the thermal encoder has to find fire evidence by
+    itself instead of leaning on the RGB stream (the gate test found thermal alone adds almost nothing through v2)."""
+
+    def __init__(self, channels, dim=64):
+        super().__init__()
+        self.proj = nn.ModuleList(nn.Conv2d(c, dim, kernel_size=1) for c in channels)
+        self.out = nn.Conv2d(dim, 5, kernel_size=1)
+
+    def forward(self, features):
+        size = features[0].shape[-2:]
+        x = sum(F.interpolate(p(f), size=size, mode="bilinear", align_corners=False)
+                for p, f in zip(self.proj, features))
+        return self.out(F.relu(x))
 
 
 class WildfireCMX(nn.Module):
@@ -131,7 +166,13 @@ class WildfireCMX(nn.Module):
             self.early_embed = nn.Conv2d(7, channels[0], kernel_size=7, stride=4, padding=3)
         if self.mode == "cmx_vis":
             self.visibility_head = VISIBILITY_HEADS[cfg["model"].get("visibility_head", "light")](channels[0])
-            self.gate_heads = nn.ModuleList(VisibilityGate(c) for c in channels)
+            self.gate_heads = nn.ModuleList(
+                VisibilityGate(c, opacity_term=cfg["model"].get("gate_opacity_term", False)) for c in channels)
+            if cfg["training"].get("thermal_aux_weight", 0.0) > 0:
+                self.thermal_aux = ThermalAuxHead(channels)
+        # model.fusion_feedforward = false (PLAN_V3 change 3): the next RGB stage receives the plain RGB features, so
+        # thermal reaches the output only through base + gate * (fused - base) and cannot spread outside its view.
+        self.fusion_feedforward = cfg["model"].get("fusion_feedforward", True)
         if initialize_pretrained and cfg["model"]["pretrained"]:
             self.load_imagenet(cfg["model"]["pretrained_file"])
             if self.mode == "early":
@@ -163,8 +204,9 @@ class WildfireCMX(nn.Module):
 
     def forward(self, rgb, ir, valid, reliability, haze=None, return_aux=False):
         """haze: (B,1,H,W) dark-channel cue of the RAW RGB (cmx_vis; computed from `rgb` when not given).
-        return_aux: also return {"opacity_logits": (B,1,H/4,W/4) or None, "gates": [per-stage gate maps]}."""
-        aux = {"opacity_logits": None, "gates": []}
+        return_aux: also return {"opacity_logits": (B,1,H/4,W/4) or None, "gates": [per-stage gate maps],
+        "thermal_logits": (B,5,H/4,W/4) or None (thermal auxiliary head)}."""
+        aux = {"opacity_logits": None, "gates": [], "thermal_logits": None}
         if self.mode == "cmx":
             # Standard CMX modules with masked input; no claimed reliability-aware feature fallback.
             features = self.backbone(rgb, ir * valid)
@@ -208,7 +250,7 @@ class WildfireCMX(nn.Module):
         opacity = None
         # Mask before any attention so invalid thermal pixels cannot become evidence.
         ir = ir * gate
-        outputs = []
+        outputs, thermal_features = [], []
         for stage in range(1, 5):
             b = rgb.shape[0]
             rgb_tokens, h, w = getattr(self.backbone, f"patch_embed{stage}")(rgb)
@@ -226,6 +268,7 @@ class WildfireCMX(nn.Module):
             for block in getattr(self.backbone, f"extra_block{stage}"):
                 ir_tokens = block(ir_tokens, h, w)
             ir = getattr(self.backbone, f"extra_norm{stage}")(ir_tokens).transpose(1, 2).reshape(b, -1, h, w)
+            thermal_features.append(ir)
             stage_gate = F.interpolate(gate, size=(h, w), mode="area")
             if visibility:   # cmx_vis: per-pixel weight from predicted smoke opacity + alignment trust
                 stage_gate = self.gate_heads[stage-1](rgb, ir * stage_gate,
@@ -234,10 +277,13 @@ class WildfireCMX(nn.Module):
             ir = ir * stage_gate
             base_rgb = rgb
             rect_rgb, rect_ir = self.backbone.FRMs[stage-1](rgb, ir)
-            rgb = base_rgb + stage_gate * (rect_rgb - base_rgb)
+            mixed_rgb = base_rgb + stage_gate * (rect_rgb - base_rgb)
             ir = rect_ir * stage_gate
-            fused = self.backbone.FFMs[stage-1](rgb, ir)
+            fused = self.backbone.FFMs[stage-1](mixed_rgb, ir)
             outputs.append(base_rgb + stage_gate * (fused - base_rgb))
+            rgb = mixed_rgb if self.fusion_feedforward else base_rgb
+        if hasattr(self, "thermal_aux") and len(thermal_features) == 4:
+            aux["thermal_logits"] = self.thermal_aux(thermal_features)
         return outputs
 
 

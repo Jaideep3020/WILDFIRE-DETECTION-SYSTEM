@@ -87,6 +87,31 @@ def visibility_loss(aux, smoke, mask=None, dice_weight=0.0):
     return total
 
 
+def thermal_aux_loss(aux, target, valid, class_weights, dice_weight):
+    """Segmentation loss of the thermal auxiliary head (cmx_vis, training.thermal_aux_weight > 0), at 1/4 resolution,
+    inside the thermal view only (valid > 0.5; elsewhere the thermal stream has nothing to see). None without the
+    head or when no crop of the batch has thermal."""
+    logits = (aux or {}).get("thermal_logits")
+    if logits is None:
+        return None
+    small = F.interpolate(target[:, None].float(), size=logits.shape[-2:], mode="nearest")[:, 0].long()
+    inside = F.interpolate(valid.float(), size=logits.shape[-2:], mode="area")[:, 0] > 0.5
+    small = small.masked_fill(~inside, 255)
+    return segmentation_loss(logits.float(), small, class_weights, dice_weight)
+
+
+def parameter_groups(model, training):
+    """One AdamW group, or two with training.gate_lr_mult: the gates' opacity scalars (rho) at lr x mult and no weight
+    decay (PLAN_V3 change 4: at the base lr a scalar can move only ~0.2 over a whole run)."""
+    mult = training.get("gate_lr_mult")
+    scalars = [p for n, p in model.named_parameters() if n.startswith("gate_heads.") and n.endswith(".rho")]
+    if not mult or not scalars:
+        return model.parameters()
+    ids = {id(p) for p in scalars}
+    return [{"params": [p for p in model.parameters() if id(p) not in ids]},
+            {"params": scalars, "lr": training["learning_rate"] * mult, "weight_decay": 0.0}]
+
+
 def validate(model, records, cfg, device):
     cm = np.zeros((5, 5), np.int64)
     for record in tqdm([r for r in records if r["split"] == "val"], desc="Validate", leave=False):
@@ -121,7 +146,7 @@ def train(cfg, records, resume=False):
                         num_workers=cfg["data"]["num_workers"], pin_memory=device.type == "cuda",
                         worker_init_fn=worker_seed, generator=generator, persistent_workers=False)
     model = WildfireCMX(cfg, initialize_pretrained=not resume).to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg["training"]["learning_rate"],
+    optimizer = torch.optim.AdamW(parameter_groups(model, cfg["training"]), lr=cfg["training"]["learning_rate"],
                                  weight_decay=cfg["training"]["weight_decay"])
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=cfg["training"]["epochs"])
     scaler = torch.amp.GradScaler("cuda", enabled=device.type == "cuda" and cfg["training"]["amp"])
@@ -161,7 +186,7 @@ def train(cfg, records, resume=False):
         if stale >= patience:
             break  # resumed a run that had already stopped early
         model.train()
-        total, samples, visibility_total = 0.0, 0, 0.0
+        total, samples, visibility_total, thermal_aux_total = 0.0, 0, 0.0, 0.0
         for batch in tqdm(loader, desc=f"Epoch {epoch+1}/{cfg['training']['epochs']}"):
             batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
             optimizer.zero_grad(set_to_none=True)
@@ -176,6 +201,10 @@ def train(cfg, records, resume=False):
                                              t.get("visibility_dice", 0.0))
                 if visibility is not None and t.get("visibility_weight", 0.0) > 0:
                     loss = loss + t["visibility_weight"] * visibility
+                thermal_aux = thermal_aux_loss(aux, batch["target"], batch["valid"], weights, t["dice_weight"])
+                if thermal_aux is not None:
+                    loss = loss + t["thermal_aux_weight"] * thermal_aux
+                    thermal_aux_total += float(thermal_aux.detach()) * len(batch["rgb"])
             if visibility is not None:
                 visibility_total += float(visibility.detach()) * len(batch["rgb"])
             if not torch.isfinite(loss):
@@ -199,12 +228,18 @@ def train(cfg, records, resume=False):
         if improved:
             best, best_epoch = score, epoch + 1
         active, smoldering = val["per_class"]["active"], val["per_class"]["smoldering"]
-        history.append({"epoch": epoch+1, "train_loss": total / samples,
-                        "val_mIoU": val["mIoU"], "val_macro_F1": val["macro_F1"],
-                        "val_active_recall": active["recall"], "val_active_precision": active["precision"],
-                        "val_active_IoU": active["IoU"], "val_smoldering_recall": smoldering["recall"],
-                        "selection_score": score, "lr": optimizer.param_groups[0]["lr"],
-                        "train_visibility_loss": visibility_total / samples if visibility_total else None})
+        row = {"epoch": epoch+1, "train_loss": total / samples,
+               "val_mIoU": val["mIoU"], "val_macro_F1": val["macro_F1"],
+               "val_active_recall": active["recall"], "val_active_precision": active["precision"],
+               "val_active_IoU": active["IoU"], "val_smoldering_recall": smoldering["recall"],
+               "selection_score": score, "lr": optimizer.param_groups[0]["lr"],
+               "train_visibility_loss": visibility_total / samples if visibility_total else None}
+        if t.get("thermal_aux_weight", 0.0) > 0:   # Phase 2 fields, only for runs that use them
+            row["train_thermal_aux_loss"] = thermal_aux_total / samples
+        for stage, gate in enumerate(getattr(model, "gate_heads", [])):
+            if gate.opacity_term:
+                row[f"gate_kappa_{stage+1}"] = float(gate.kappa.detach())
+        history.append(row)
         scheduler.step()
         state = {"epoch": epoch, "model": model.state_dict(), "optimizer": optimizer.state_dict(),
                  "scheduler": scheduler.state_dict(), "scaler": scaler.state_dict(), "config": cfg,

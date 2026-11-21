@@ -824,3 +824,134 @@ def test_a1_baseline_study_end_to_end(tmp_path, scfg, monkeypatch, capsys):
     finally:
         if created:
             created.unlink()
+
+
+def test_palette_to_heat_orders_the_colour_ramp_and_new_keys_are_validated(scfg):
+    import numpy as np
+    from wildfire.dataset import palette_to_heat, thermal_representation
+    ramp = np.array([[[0, 0, 255], [0, 255, 255], [0, 255, 0], [255, 255, 0], [255, 0, 0], [250, 250, 250]]], np.uint8)
+    heat = palette_to_heat(ramp)[0]
+    assert all(heat[i] < heat[i + 1] for i in range(len(heat) - 1))      # blue < cyan < green < yellow < red < white
+    assert palette_to_heat(np.zeros((1, 1, 3), np.uint8))[0, 0] == 0      # outside the thermal view
+    out = thermal_representation(ramp, "heat")
+    assert out.shape == ramp.shape and (out[..., 0] == out[..., 1]).all()
+    old = studies.configure(scfg, studies.VANILLA, "graminoid", 1)
+    assert "thermal_gain_aug" not in old["training"]                      # no new default, run names unchanged
+    with pytest.raises(ValueError):
+        studies.configure(scfg, {**studies.VANILLA, "training.thermal_gain_aug": 2}, "graminoid", 1)
+    studies.configure(scfg, {**studies.VANILLA, "data.thermal_repr": "heat"}, "graminoid", 1)
+
+
+def test_phase2_keys_are_validated_but_leave_existing_run_names_alone(scfg):
+    old = studies.configure(scfg, studies.VANILLA, "graminoid", 1)
+    assert not {"rgb_dropout", "dropout_keeps_view_labels", "thermal_aux_weight", "gate_lr_mult"} & set(old["training"])
+    assert not {"fusion_feedforward", "gate_opacity_term"} & set(old["model"])      # no new defaults
+    vis = {**studies.VANILLA, "model.name": "cmx_vis"}
+    for overrides in ({**vis, "training.rgb_dropout": 1.0}, {**vis, "training.rgb_dropout": 0.6,
+                                                              "training.thermal_dropout": 0.5},
+                      {**vis, "training.thermal_aux_weight": -1}, {**vis, "training.gate_lr_mult": 0},
+                      {**vis, "model.fusion_feedforward": "no"},
+                      {**studies.VANILLA, "model.gate_opacity_term": True}):            # needs cmx_vis
+        with pytest.raises(ValueError):
+            studies.configure(scfg, overrides, "graminoid", 1)
+    new = studies.configure(scfg, {**vis, "model.fusion_feedforward": False}, "graminoid", 1)
+    assert new["run_name"] != studies.configure(scfg, vis, "graminoid", 1)["run_name"]
+
+
+def _phase2_model(scfg, **model_keys):
+    from wildfire.model import WildfireCMX
+    cfg = copy.deepcopy(scfg)
+    cfg["model"].update(name="cmx_vis", **model_keys)
+    torch.manual_seed(0)
+    return WildfireCMX(normalize_config(cfg), initialize_pretrained=False).eval(), cfg
+
+
+def test_no_feedforward_keeps_thermal_out_of_the_region_outside_its_view(scfg):
+    rgb = torch.randn(1, 3, 128, 128)
+    ir_a, ir_b = torch.randn(1, 3, 128, 128), torch.randn(1, 3, 128, 128)
+    valid = torch.zeros(1, 1, 128, 128)
+    valid[..., :64] = 1                                                    # thermal sees the left half only
+    rel = torch.ones(1)
+    far = (..., slice(96, None))                                           # well away from the view's border
+    for feedforward, leaks in ((False, False), (True, True)):
+        model, _ = _phase2_model(scfg, fusion_feedforward=feedforward)
+        with torch.no_grad():
+            a, b = model(rgb, ir_a, valid, rel), model(rgb, ir_b, valid, rel)
+        assert (not torch.allclose(a[far], b[far], atol=1e-5)) == leaks
+        assert not torch.allclose(a[..., :32], b[..., :32], atol=1e-5)  # inside the view thermal still matters
+
+
+def test_with_every_gate_closed_the_fusion_model_is_the_rgb_model(scfg):
+    from wildfire.model import WildfireCMX
+    model, cfg = _phase2_model(scfg, fusion_feedforward=False, gate_opacity_term=True)
+    rgb_model = WildfireCMX({**cfg, "model": {**cfg["model"], "name": "rgb"}}, False).eval()
+    rgb_model.load_state_dict(model.state_dict(), strict=False)
+    rgb, ir = torch.randn(1, 3, 64, 64), torch.randn(1, 3, 64, 64)
+    with torch.no_grad():
+        fused = model(rgb, ir, torch.zeros(1, 1, 64, 64), torch.ones(1))   # no thermal view: every gate is 0
+        plain = rgb_model(rgb, ir, torch.zeros(1, 1, 64, 64), torch.ones(1))
+    assert (fused - plain).abs().max() < 1e-5
+
+
+def test_gate_opacity_term_starts_at_kappa_one_and_opens_the_gate_under_smoke():
+    from wildfire.model import VisibilityGate
+    torch.manual_seed(0)
+    gate = VisibilityGate(8, opacity_term=True)
+    assert abs(float(gate.kappa.detach()) - 1.0) < 1e-6
+    rgb, ir, trust = torch.randn(2, 8, 4, 4), torch.randn(2, 8, 4, 4), torch.ones(2, 1, 4, 4)
+    clear, smoky = gate(rgb, ir, torch.zeros(2, 1, 4, 4), trust), gate(rgb, ir, torch.ones(2, 1, 4, 4), trust)
+    assert (smoky > clear).all()
+    assert VisibilityGate(8).kappa is None and not hasattr(VisibilityGate(8), "rho")
+
+
+def test_thermal_aux_head_and_gate_lr_group(scfg):
+    from wildfire.model import WildfireCMX
+    from wildfire.train import parameter_groups, thermal_aux_loss
+    cfg = copy.deepcopy(scfg)
+    cfg["model"].update(name="cmx_vis", gate_opacity_term=True)
+    cfg["training"].update(thermal_aux_weight=0.3, gate_lr_mult=20.0)
+    cfg = normalize_config(cfg)
+    model = WildfireCMX(cfg, initialize_pretrained=False)
+    rgb, ir, target = torch.randn(2, 3, 64, 64), torch.randn(2, 3, 64, 64), torch.randint(0, 5, (2, 64, 64))
+    valid = torch.ones(2, 1, 64, 64)
+    _, aux = model(rgb, ir, valid, torch.ones(2), return_aux=True)
+    assert aux["thermal_logits"].shape == (2, 5, 16, 16)
+    loss = thermal_aux_loss(aux, target, valid, None, 0.0)
+    loss.backward()
+    assert model.thermal_aux.out.weight.grad is not None
+    assert float(thermal_aux_loss(aux, target, torch.zeros_like(valid), None, 0.0)) == 0.0   # no view: no loss
+    groups = parameter_groups(model, cfg["training"])
+    assert len(groups) == 2 and len(groups[1]["params"]) == 4
+    assert groups[1]["lr"] == cfg["training"]["learning_rate"] * 20 and groups[1]["weight_decay"] == 0.0
+    plain = WildfireCMX(normalize_config({**scfg, "model": {**scfg["model"], "name": "cmx_vis"}}), False)
+    assert plain._modules.get("thermal_aux") is None
+    assert thermal_aux_loss(plain(rgb, ir, valid, torch.ones(2), return_aux=True)[1], target, valid, None, 0) is None
+
+
+def test_rgb_dropout_hides_rgb_and_dropped_thermal_keeps_view_labels(tmp_path, scfg, monkeypatch):
+    import numpy as np
+    from wildfire import dataset
+    from wildfire.registration import prepare_cache
+    records = prepare_cache(scfg, make_records(tmp_path))
+    cfg = copy.deepcopy(scfg)
+    cfg["data"].update(fire_crop_probability=0.0, flip=False)
+    cfg["training"].update(rgb_corruption_probability=0.0, thermal_dropout=0.0, smoke_probability=0.0,
+                           rgb_dropout=0.9)
+    random.seed(1)
+    dropped = [s for s in (dataset.TrainingDataset(records, cfg)[0] for _ in range(12)) if (s["smoke"] == 1).all()]
+    assert dropped
+    s = dropped[0]
+    assert float(s["rgb"].flatten(1).std(1).max()) < 1e-6                 # RGB fully hidden (uniform per channel)
+    seen = s["valid"][0] > 0
+    assert seen.any() and torch.equal(s["target"] == 255, ~seen)           # labels only inside the thermal view
+    assert (s["smoke_mask"] > 0).all()                                    # visibility head told: opacity 1
+    # thermal dropped under dense smoke: labels in the (former) view kept only with dropout_keeps_view_labels
+    cfg["training"].update(rgb_dropout=0.0, thermal_dropout=1.0, smoke_probability=1.0, smoke_severity=[0.9, 0.9],
+                           smoke_label_policy="footprint")
+    dense = np.full((64, 64), 0.9, np.float32)
+    monkeypatch.setattr(dataset, "synthetic_plume", lambda image, s: (image, dense))
+    cfg["training"].pop("rgb_dropout")
+    assert (dataset.TrainingDataset(records, cfg)[0]["target"] == 255).all()
+    cfg["training"]["dropout_keeps_view_labels"] = True
+    kept = dataset.TrainingDataset(records, cfg)[0]
+    assert (kept["valid"] == 0).all() and (kept["target"] != 255).float().mean() > 0.8

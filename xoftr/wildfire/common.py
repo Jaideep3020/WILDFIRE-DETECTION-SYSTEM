@@ -63,7 +63,7 @@ REGISTRATION_METHODS = ("xoftr", "xoftr_fallback", "xoftr_pooled", "provided", "
 XOFTR_METHODS = ("xoftr", "xoftr_fallback", "xoftr_pooled")
 MODEL_NAMES = ("rgb", "thermal", "early", "cmx", "cmx_gated", "cmx_vis")
 BACKBONES = ("mit_b0", "mit_b2")
-THERMAL_REPRS = ("color", "gray_clahe")
+THERMAL_REPRS = ("color", "gray_clahe", "heat")
 SELECT_METRICS = ("mIoU", "active_recall")
 # Settings used by every run inside an ablation study (final runs use the training section instead):
 #   epochs                per run; seeds: each setting is trained once per seed and reported as mean ± spread;
@@ -145,6 +145,39 @@ def normalize_config(cfg):
             raise ValueError(f"training.{key} must be in [0, 1]")
     if "ema_decay" in cfg["training"] and not 0 < cfg["training"]["ema_decay"] < 1:
         raise ValueError("training.ema_decay must be in (0, 1)")
+    # Optional Phase 2 key, validated only when set: training.thermal_gain_aug = probability of a random
+    # gain/offset on the thermal input (absent = off).
+    if "thermal_gain_aug" in cfg["training"] and not 0 <= cfg["training"]["thermal_gain_aug"] <= 1:
+        raise ValueError("training.thermal_gain_aug must be in [0, 1]")
+    # Phase 2 step 3 (modality dropout + PLAN_V3 fusion changes), validated only when set:
+    #   training.rgb_dropout               probability that a crop's RGB is fully hidden (uniform smoke, opacity 1);
+    #                                      never together with thermal dropout on the same crop
+    #   training.dropout_keeps_view_labels a crop whose thermal is dropped keeps the labels inside the thermal view
+    #                                      (the footprint rule uses the view before dropout, as the RGB reference does)
+    #   training.thermal_aux_weight        weight of an auxiliary Active/class loss on the THERMAL stream alone
+    #                                      (cmx_vis), supervised inside the thermal view only
+    #   training.gate_lr_mult              learning-rate multiplier for the gates' opacity scalars (no weight decay)
+    #   model.fusion_feedforward           false: the next RGB stage gets the plain RGB features (no thermal leak
+    #                                      outside the view); absent = true (the CMX behaviour)
+    #   model.gate_opacity_term            true: gate logit += kappa * (opacity - 0.5), kappa = softplus(rho) >= 0
+    for key in ("rgb_dropout",):
+        if key in cfg["training"] and not 0 <= cfg["training"][key] < 1:
+            raise ValueError(f"training.{key} must be in [0, 1)")
+    if "rgb_dropout" in cfg["training"] and cfg["training"]["rgb_dropout"] + cfg["training"].get("thermal_dropout", 0.0) >= 1:
+        raise ValueError("training.rgb_dropout + training.thermal_dropout must be < 1")
+    if cfg["training"].get("thermal_aux_weight", 0.0) < 0:
+        raise ValueError("training.thermal_aux_weight must be >= 0")
+    if "gate_lr_mult" in cfg["training"] and cfg["training"]["gate_lr_mult"] <= 0:
+        raise ValueError("training.gate_lr_mult must be > 0")
+    for section, key in (("training", "dropout_keeps_view_labels"), ("model", "fusion_feedforward"),
+                         ("model", "gate_opacity_term")):
+        if key in cfg[section] and not isinstance(cfg[section][key], bool):
+            raise ValueError(f"{section}.{key} must be true or false")
+    if cfg["model"]["name"] != "cmx_vis":
+        for section, key in (("training", "thermal_aux_weight"), ("training", "gate_lr_mult"),
+                             ("model", "gate_opacity_term")):
+            if key in cfg[section]:
+                raise ValueError(f"{section}.{key} needs model.name = cmx_vis")
     # RGB-only CLAHE (lightness channel) on the network input, applied after any degradation. Random scale range.
     cfg["data"].setdefault("rgb_clahe", False)
     cfg["data"].setdefault("scale_range", [1.0, 1.0])
