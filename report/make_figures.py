@@ -218,20 +218,126 @@ def per_clip(numbers):
     ax2.set_ylabel("Share of test Active px (%), dots", fontsize=6)
     ax.set_xticks(x, [c.replace("Graminoid-", "G") for c in order], fontsize=5.5, rotation=90)
     ax.set_ylabel("Active recall (argmax)")
-    ax.legend(fontsize=5.5, loc="upper right")
+    ax.set_ylim(0, 1.15)
+    ax.legend(fontsize=5.5, ncol=2, loc="upper center")
     fig.savefig(OUT / "per_clip.pdf")
     plt.close(fig)
 
 
+# XoFTR match visualisations written by the matching stage: (published name, signature folder, frame)
+XOFTR_EXAMPLES = [("xoftr_match_accepted_smoke.jpg", "e99b3a19d6d5485f", "Canopy__Canopy-08__f17400"),
+                  ("xoftr_match_accepted_test.jpg", "5378a4b37662936a", "Graminoid__Graminoid-17__f13200"),
+                  ("xoftr_match_rejected.jpg", "5378a4b37662936a", "Graminoid__Graminoid-10__f02700")]
+# Test clips for the segmentation examples: a well-detected clip, a middling one and the worst large clip
+SEG_CLIPS = ("Graminoid-06", "Graminoid-08", "Graminoid-10")
+
+
 def copy_images():
-    src = RESULTS / "matching_pairs" / "e99b3a19d6d5485f" / "Canopy__Canopy-08__f17400" / "matches.jpg"
-    if src.exists():
-        shutil.copy(src, OUT / "xoftr_matches.jpg")
-    maps = RESULTS / "phase0" / RUNS[RGB2] / "maps" / "Graminoid-10"
-    if maps.exists():
-        files = sorted(maps.glob("*.png"))
-        if files:
-            shutil.copy(files[len(files) // 2], OUT / "graminoid10_maps.png")
+    for name, sig, frame in XOFTR_EXAMPLES:
+        src = RESULTS / "matching_pairs" / sig / frame / "matches.jpg"
+        if src.exists():
+            shutil.copy(src, OUT / name)
+
+
+def segmentation_examples(numbers):
+    """One test frame per SEG_CLIPS clip (its median-fire frame): RGB | ground truth | A2 RGB | A2 proposed,
+    predicted on the working grid with each model's best.pt (argmax). Needs a GPU or a few minutes on CPU."""
+    import cv2
+    import torch
+    sys.path.insert(0, str(ROOT / "xoftr"))
+    cwd = os.getcwd()
+    os.chdir(ROOT / "xoftr")   # config paths are relative to xoftr/
+    try:
+        from wildfire import COLORS, study
+        from wildfire.dataset import load_cached
+        from wildfire.inference import predict_tiled
+        from wildfire.model import WildfireCMX
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        cfgs, models = {}, {}
+        for run in (RGB2, PROP):
+            cfgs[run] = load(RESULTS / RUNS[run] / "config.json")
+            state = torch.load(RESULTS / RUNS[run] / "best.pt", map_location="cpu", weights_only=False)
+            models[run] = WildfireCMX(state["config"], initialize_pretrained=False).to(device).eval()
+            models[run].load_state_dict(state["model"], strict=True)
+        records = [r for r in study.prepare(cfgs[RGB2]) if r["split"] == "test"]
+        colours = np.asarray(COLORS, np.uint8)
+        rows, chosen = [], {}
+        for clip in SEG_CLIPS:
+            frames = sorted([r for r in records if r["clip"] == clip and r["class_counts"][0] > 0],
+                            key=lambda r: r["class_counts"][0])
+            record = frames[len(frames) // 2]
+            chosen[clip] = record["id"]
+            d = load_cached(record)
+            panels = [d["rgb"], colours[np.where(d["label"] < 5, d["label"], 4)]]
+            for run in (RGB2, PROP):
+                rec = {"rgb": d["rgb"], "ir": d["ir"], "valid": d["valid"], "reliability": d["reliability"]}
+                p = predict_tiled(models[run], rec, cfgs[run], device)
+                panels.append(colours[p.argmax(0)])
+            panels = [cv2.resize(x, (448, 252), interpolation=cv2.INTER_AREA if i == 0 else cv2.INTER_NEAREST)
+                      for i, x in enumerate(panels)]
+            gap = np.full((252, 6, 3), 255, np.uint8)
+            rows.append(np.concatenate(sum([[x, gap] for x in panels], [])[:-1], 1))
+        sep = np.full((6, rows[0].shape[1], 3), 255, np.uint8)
+        header = np.full((34, rows[0].shape[1], 3), 255, np.uint8)
+        for i, title in enumerate(["RGB image", "Ground truth", "RGB model (A2)", "Proposed fusion (A2)"]):
+            size = cv2.getTextSize(title, cv2.FONT_HERSHEY_DUPLEX, 0.75, 1)[0][0]
+            cv2.putText(header, title, (i * 454 + (448 - size) // 2, 24), cv2.FONT_HERSHEY_DUPLEX, 0.75, (0, 0, 0), 1,
+                        cv2.LINE_AA)
+        grid = np.concatenate([header] + sum([[r, sep] for r in rows], [])[:-1], 0)
+        cv2.imwrite(str(OUT / "segmentation_examples.png"), cv2.cvtColor(grid, cv2.COLOR_RGB2BGR))
+        numbers["segmentation_examples"] = chosen
+    finally:
+        os.chdir(cwd)
+
+
+def recall_overview(numbers):
+    """Grouped bars: Active recall of each model on validation, the unseen test site, and under smoke."""
+    conds = [("val_calibration", "Validation\n(same site)"), ("test", "Test\n(new site)"),
+             ("test_smoke_0.8", "Test +\nheavy smoke")]
+    fig, ax = plt.subplots(figsize=(3.4, 1.8))
+    x = np.arange(len(conds))
+    width = 0.2
+    for i, run in enumerate(RUNS):
+        vals = [active(metrics(run, c))["recall"] if metrics(run, c) else 0 for c, _ in conds]
+        bars = ax.bar(x + (i - 1.5) * width, vals, width, color=COLOURS[run], label=run)
+        for b, v in zip(bars, vals):
+            ax.text(b.get_x() + b.get_width() / 2, v + 0.012, f"{v:.2f}".lstrip("0"), ha="center", fontsize=5)
+    ax.set_xticks(x, [c[1] for c in conds], fontsize=6.5)
+    ax.set_ylabel("Active-fire recall")
+    ax.set_ylim(0, 0.9)
+    ax.legend(fontsize=5.5, ncol=2, loc="upper center", bbox_to_anchor=(0.5, -0.32))
+    fig.savefig(OUT / "recall_overview.pdf")
+    plt.close(fig)
+
+
+def decoding_chart(numbers):
+    """Test recall (bars) and precision (dots) of the two A2 models under three decoding rules (phase0.json)."""
+    p0 = numbers.get("phase0", {})
+    if RGB2 not in p0 or PROP not in p0:
+        return
+    rules = [("Argmax\n(default)", lambda e: (e["recall"], e["precision"])),
+             ("Logit\nadjustment", None),
+             ("Calibrated\nthreshold", lambda e: (e["recall_threshold"], e["precision_threshold"]))]
+    fig, ax = plt.subplots(figsize=(3.4, 1.7))
+    x = np.arange(len(rules))
+    for i, run in enumerate((RGB2, PROP)):
+        res = p0[run]
+        base = res["test/base"]
+        tau = str(res["tau_chosen"])
+        vals = [rules[0][1](base), (base["tau"][tau]["recall"], base["tau"][tau]["precision"]), rules[2][1](base)]
+        off = (i - 0.5) * 0.36
+        ax.bar(x + off, [v[0] for v in vals], 0.34, color=COLOURS[run],
+               label=("RGB (A2)" if run == RGB2 else "Proposed (A2)") + " recall")
+        ax.plot(x + off, [v[1] for v in vals], "kD", ms=3, label="precision" if i == 0 else None)
+        for xx, (r, p) in zip(x + off, vals):
+            ax.text(xx, r + 0.015, f"{r:.2f}", ha="center", fontsize=5.5)
+        numbers.setdefault("decoding", {})[run] = vals
+    ax.set_xticks(x, [r[0] for r in rules], fontsize=6.5)
+    ax.set_ylabel("Test recall / precision")
+    ax.set_ylim(0, 0.9)
+    ax.legend(fontsize=5.5, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.3))
+    fig.savefig(OUT / "decoding.pdf")
+    plt.close(fig)
 
 
 def main():
@@ -243,7 +349,10 @@ def main():
     pr_curves(numbers)
     smoke_curve(numbers)
     per_clip(numbers)
+    recall_overview(numbers)
+    decoding_chart(numbers)
     copy_images()
+    segmentation_examples(numbers)
     class_distribution(numbers)   # last: it changes the working directory
     (ROOT / "report" / "numbers.json").write_text(json.dumps(numbers, indent=1, default=float), encoding="utf-8")
     print("figures:", sorted(p.name for p in OUT.iterdir()))

@@ -117,13 +117,9 @@ fusion (FFM) modules at every encoder stage and is a strong RGB--thermal baselin
 includes MFNet \cite{mfnet}. Joint multimodal training often under-uses the weaker modality (modality competition
 \cite{huang2022modality}, gradient imbalance \cite{ogmge}), which matters when thermal must take over under smoke.
 
-\textbf{Wildfire datasets.} FLAME \cite{flame} provides aerial RGB pile-burn imagery with fire masks; FLAME 2
-\cite{flame2} pairs RGB and thermal video with frame-level fire/smoke labels; FLAME 3 \cite{flame3} adds radiometric
-thermal, which makes thermal very informative for fire. The Corsican Fire Database \cite{corsican} offers
-ground-level RGB and near-infrared fire images. Within-dataset fire segmentation scores are high, but transfer to new
-scenes is a known weakness. HotSight \cite{hotsight} provides \emph{pixel-level, multi-class combustion-state} labels
-on paired aerial RGB--thermal frames from two ecosystems; its paper is under review and no published baseline
-exists.
+\textbf{Wildfire dataset.} HotSight \cite{hotsight} provides \emph{pixel-level, multi-class combustion-state}
+labels on paired aerial RGB--thermal frames from two ecosystems (Section~\ref{sec:data}). Its paper is under review and no
+published baseline exists, so the cross-site results reported here are, to our knowledge, the first on it.
 
 \textbf{Research gap.} Existing wildfire work mostly uses (a) a single modality, (b) frame-level or binary labels,
 (c) random within-site splits, or (d) radiometric thermal with known alignment. We are not aware of a study that
@@ -255,6 +251,7 @@ Seed & 42 (single run per setting)\\
 % ----------------------------------------------------------------------------------------------------------------
 \section{Experimental Setup}
 \subsection{Dataset description and preprocessing}
+\label{sec:data}
 \textbf{HotSight} \cite{hotsight} contains 951 drone frames from two prescribed burns: \emph{Canopy} (forest, flown
 at 30--35\,m) and \emph{Graminoid} (grassland, 61\,m). Each sample has a 2688$\times$1512 RGB image, a 640$\times$360
 colour-palette thermal image (upscaled on board from a 160$\times$120 FLIR Lepton, non-radiometric), a manual
@@ -302,15 +299,6 @@ Graminoid test & 455 & 17 & 3.74 & 16.17 & 33.94 & 40.93 & 5.22\\
 \end{tabular}
 \end{table}
 
-\subsection{Environment and procedure}
-Python 3.11, PyTorch 2 with CUDA, OpenCV (MAGSAC++), NumPy, timm and matplotlib; vendored XoFTR and CMX code. All runs
-used one laptop NVIDIA RTX 4060 (8\,GB). Experiments ran as two studies: \textbf{A1} (vanilla RGB and early fusion,
-manual homography, no augmentation) and \textbf{A2} (RGB reference and proposed model, both with CLAHE and the
-smoke/dark/scale augmentation; the claim check). Each setting is one 15-epoch run (seed 42), evaluated on
-validation and test, clean and with synthetic stressors applied to the test RGB image: smoke from a fractal
-generator \emph{not used in training} (levels 0.4--1.0), smoke at dusk, thermal removed, and thermal shifted by
-20\,px.
-
 \subsection{Evaluation metrics}
 Per class, with pixel counts $TP, FP, FN$: precision $P=TP/(TP+FP)$, recall $R=TP/(TP+FN)$, $F_1=2PR/(P+R)$ (equal
 to Dice), $\mathrm{IoU}=TP/(TP+FP+FN)$, mIoU (mean over classes) and pixel accuracy. The focus metric is
@@ -328,8 +316,9 @@ registration: acceptance rate and median disagreement with the manual homography
 Table~\ref{tab:xoftr} summarises registration over all 951 pairs. Per-frame XoFTR passes the gate on 5\% of frames,
 pooling raises this to 15\%, and accepted fits agree with the manual homography within 1.4--1.7\,px (the manual
 fit itself has a 2.03\,px median landmark error). Under synthetic smoke on the RGB image, 84--86\% of the frames
-aligned when clear are still aligned. Fig.~\ref{fig:xoftr} shows an accepted pair matched through visible smoke.
-Most frames, however, fail the gate (low inlier ratio on low-texture, saturated palette thermal), so 802 of 951
+aligned when clear are still aligned. Fig.~\ref{fig:xoftr} shows two accepted pairs, one matched through visible
+smoke on the training site and one on the unseen test site, and a rejected pair. Most frames, however, fail the gate
+(low inlier ratio on low-texture, saturated palette thermal, as in Fig.~\ref{fig:xoftr}c), so 802 of 951
 frames, including 440 of 455 test frames, use the fallback; the downstream segmentation results are therefore
 dominated by the manual homography, an important limitation for our XoFTR-centred goal.
 
@@ -353,14 +342,23 @@ XoFTR pooled per range & 147 (15\%) & 802 & 1.37\\
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\columnwidth]{xoftr_matches.jpg}
-\caption{XoFTR correspondences between an RGB frame (left, partly smoke-covered) and its palette thermal frame
-(right); green: inliers of the accepted homography.}
+\includegraphics[width=\columnwidth]{xoftr_match_accepted_smoke.jpg}\\[0.5ex]
+\includegraphics[width=\columnwidth]{xoftr_match_accepted_test.jpg}\\[0.5ex]
+\includegraphics[width=\columnwidth]{xoftr_match_rejected.jpg}
+\caption{XoFTR correspondences between RGB frames (left) and palette thermal frames (right). Green: inliers of the
+fitted homography; orange: other matches. (a) Accepted, training site, through smoke (pooled range). (b) Accepted,
+unseen test site (per frame, 548 matches). (c) Rejected, test site: the thermal image is saturated and only 6 of 117
+matches are inliers, so the manual homography is used instead.}
 \label{fig:xoftr}
 \end{figure}
 
 \subsection{Stage 2: segmentation}
-Table~\ref{tab:main} gives the main results. All models find fire well on same-site validation (recall
+We ran two studies, each setting one 15-epoch run with seed 42: \textbf{A1} (vanilla RGB and early fusion, manual
+homography, no augmentation) and \textbf{A2} (RGB reference and the proposed model, both with CLAHE and the
+smoke/dark/scale augmentation). Stress tests apply to the test RGB image a fractal smoke generator \emph{not used in
+training} (levels 0.4--1.0), smoke at dusk, or remove or shift the thermal image.
+Fig.~\ref{fig:overview} summarises the outcome and Table~\ref{tab:main} gives the details. All models find fire well
+on same-site validation (recall
 0.68--0.78) but lose about half of it on the unseen site (0.34--0.40) and more under heavy smoke (0.21--0.27). In
 A1, plain early fusion slightly helps clean test recall (+0.018) and mIoU (+0.030) but is \emph{less} smoke-robust
 than RGB (0.228 vs.\ 0.271 at smoke 0.8). In A2, the smoke augmentation makes the RGB model markedly more robust (its
@@ -368,7 +366,27 @@ recall drops by only 0.07 from clean to smoke 0.8), while the proposed fusion tr
 (validation smoke-0.8 recall 0.498 vs.\ 0.623) and on test smoke recall (0.211 vs.\ 0.266), although it has higher
 mIoU (0.262 vs.\ 0.191) and precision (0.83 vs.\ 0.74). The opacity head localises the unseen test smoke (smoke-map
 IoU 0.60 at level 0.8, vs.\ 0.04 for our first version). The project objective of higher recall under smoke is
-therefore \emph{not yet achieved}.
+therefore \emph{not yet achieved}. Fig.~\ref{fig:seg} shows test predictions: on a well-detected clip (top) both
+models outline the flames; on the hardest clip (bottom) they find the flame line but not the much wider band labelled
+Active.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{recall_overview.pdf}
+\caption{Active-fire recall at a glance: every model finds most fire on the training site's validation images but
+only a third on the unseen test site, and less under heavy smoke.}
+\label{fig:overview}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{segmentation_examples.png}
+\caption{Segmentation outputs on three test frames (Graminoid-06, -08 and -10, top to bottom). Dark red: Active,
+orange: Smoldering, yellow: Warm, green: Background, black: Unknown. Top: fire found by both models. Middle: the
+flame front is found; the fusion model follows its shape more closely. Bottom: the hardest clip, where the labelled
+Active band (ground truth) is far wider than the visible flames, which both models trace as a thin line.}
+\label{fig:seg}
+\end{figure*}
 
 \begin{table*}[t]
 \centering
@@ -446,27 +464,49 @@ validation and testing, and unit tests cover them.
 missed test fire is mostly predicted Warm or Background. Counting Active, Smoldering or Warm as ``found'', test
 recall would be 0.59 (RGB) and 0.76 (fusion). Validation cannot reveal this error: it is 94\% background and only
 1.4\% Warm. A few test clips hold most of the missed fire pixels (Fig.~\ref{fig:clips}); on the largest,
-Graminoid-10, fire is labelled as wide bands that include smoke, ash and grass (Fig.~\ref{fig:maps}), whereas Canopy
-fire is labelled as tight blobs, which caps pixel recall.
+Graminoid-10 (36\% of test fire pixels), fire is labelled as wide bands that include smoke, ash and grass
+(Fig.~\ref{fig:seg}, bottom), whereas Canopy fire is labelled as tight blobs, which caps pixel recall. Without
+Graminoid-10, test recall at the calibrated threshold would be 0.67--0.68.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{per_clip.pdf}
+\caption{Test Active recall per clip (bars) and each clip's share of test fire pixels (dots). One clip,
+Graminoid-10, holds 36\% of the fire pixels at very low recall.}
+\label{fig:clips}
+\end{figure}
 
 \textbf{(3) Ranking failure.} Active AP falls from 0.69--0.72 on validation to 0.49--0.51 on test
 (Fig.~\ref{fig:pr}); 35--38\% of test fire pixels receive $p(\mathrm{Active})<0.02$.
 
-\textbf{(4) Decoding hides recall.} The headline numbers use argmax over five classes. At the alarm threshold
-chosen on validation, test recall is 0.521 (RGB, precision 0.451) and 0.563 (fusion, 0.419), and frame recall is
-0.98--1.00: fires are almost always \emph{noticed} but drawn too small.
+\textbf{(4) Decoding hides recall.} The headline numbers use argmax over five classes. Fig.~\ref{fig:decoding}
+re-scores both checkpoints with decoding rules chosen on validation, without retraining. Logit adjustment
+\cite{logitadj} (subtracting $0.25\log$ of the training class prior) adds 0.04--0.05 recall; the calibrated alarm
+threshold raises test recall to 0.521 (RGB) and 0.563 (fusion) at precision 0.42--0.45. Frame recall is
+0.98--1.00 and 85\% of connected fire regions are hit: fires are almost always \emph{noticed} but drawn too small.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{decoding.pdf}
+\caption{Test Active recall (bars) and precision (diamonds) under three decoding rules, all chosen on validation.
+A calibrated threshold trades precision for about +0.2 recall with the same trained models.}
+\label{fig:decoding}
+\end{figure}
 
 \textbf{(5) Thermal contributes little.} The thermal images are colour palettes with automatic gain: colour does
-not encode absolute temperature and many fire pixels saturate. A gate-forcing probe on the proposed checkpoint
-(Table~\ref{tab:gate}) shows that forcing the opacity input to ``no smoke'' or ``all smoke'' changes nothing: the
-gate ignores the smoke map (its output layer was zero-initialised, so its first layer barely trained). Replacing
-RGB by flat grey (thermal only) gives AP 0.081 vs.\ a no-information floor of 0.012 on validation and 0.039 vs.\
-0.040 on test: almost no standalone fire evidence. Decomposing the validation smoke-0.8 gap to the RGB model
+not encode absolute temperature and many fire pixels saturate. Re-scoring the proposed checkpoint with its gates
+forced (no retraining) shows that forcing the opacity input to ``no smoke'' or ``all smoke'' changes no metric: the
+gate ignores the smoke map (its output layer was zero-initialised, so its first layer barely trained). Opening the
+gate fully lowers validation smoke recall (0.498 $\rightarrow$ 0.421), and replacing RGB by flat grey (thermal only)
+gives AP 0.081 vs.\ a no-information floor of 0.012 on validation and 0.039 vs.\ 0.040 on test: almost no
+standalone fire evidence. Decomposing the validation smoke-0.8 gap to the RGB model
 ($-$0.125) gives $-$0.147 from a weaker, less smoke-robust RGB stream inside the fusion model and +0.022 from
-thermal.
+thermal; the training curves (Fig.~\ref{fig:curves}) show the fusion model fitting the training data better while
+its validation recall plateaus, a sign of the two streams co-adapting.
 
 \textbf{(6) Not causes.} Small fires and fire edges ($<$0.01 of recall; misses are whole regions and interiors, and
-test fires are larger), image resolution and object scale (Table~\ref{tab:phase0}), and the thermal footprint
+test fires are larger), image resolution, object scale (downscaling the test image by 0.5$\times$ to imitate the
+higher flight altitude gives 0.516--0.520 recall at the threshold, no gain), and the thermal footprint
 ($\approx$0.02).
 
 \subsection{Limitations and challenges}
@@ -474,81 +514,6 @@ Single seed per setting (differences below about 0.04 may be noise); a small, lo
 4 clips); synthetic rather than real smoke for the stress tests; non-radiometric thermal; XoFTR's own alignment used
 on only 15\% of frames; coarse hand-drawn labels on the test site. A 15-epoch run takes about 1--1.5\,h on the
 laptop GPU, which limited the number of experiments.
-
-% ----------------------------------------------------------------------------------------------------------------
-\section{Ablation Analysis}
-\textbf{Gate forcing (Table~\ref{tab:gate}).} The same trained fusion checkpoint is re-scored with its gates forced,
-without retraining. The learned gate beats both extremes (all-RGB and full fusion) on validation, but the smoke map
-has no influence, and full fusion lowers recall while raising precision.
-
-\begin{table}[t]
-\centering
-\caption{Gate-forcing ablation of the proposed checkpoint (Active recall / AP)}
-\label{tab:gate}
-\footnotesize
-\begin{tabular}{@{}lccc@{}}
-\toprule
-Gate at test time & Val clean & Val smoke & Test smoke\\
-\midrule
-Learned (as trained) & .677 / .690 & .498 / .574 & .211 / .402\\
-Opacity forced to 0 or 1 & .677 / .690 & .498 / .574 & .211 / .402\\
-Gate $=0$ (RGB stream) & .656 / .681 & .476 / .557 & .210 / .391\\
-Gate $=t$ (full fusion) & .615 / .683 & .421 / .550 & .188 / .377\\
-Grey RGB, gate $=t$ & .000 / .081 & -- & -- \\
-Grey RGB, gate $=0$ (floor) & .000 / .012 & -- & -- \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\textbf{Decoding and test-time scale (no retraining).} Table~\ref{tab:phase0} re-scores both checkpoints on the
-test site with decoding rules and test-time scales whose thresholds and logit-adjustment strength $\tau$ were all
-chosen on validation (logit adjustment: $\arg\max_c \log p_c - \tau \log \pi_c$ with training class prior $\pi$
-\cite{logitadj}). The calibrated threshold is the largest single gain (+0.19 to +0.21 recall, precision 0.42--0.45);
-logit adjustment gives +0.04--0.05. Downscaling the image to imitate the higher flight altitude does \emph{not} help
-at the operating point (0.5$\times$: 0.516--0.520 vs.\ 0.521--0.563), so object scale is not the main cause, and
-multi-scale/flip test-time augmentation changes recall by at most +0.025. At the threshold, 85\% of connected fire
-regions are hit and 65--67\% are at least half covered; without the Graminoid-10 clip recall would be 0.67--0.68.
-
-\begin{table}[t]
-\centering
-\caption{Test Active recall / precision under decoding rules and test-time scales (thresholds and $\tau$ chosen on
-validation; working grid)}
-\label{tab:phase0}
-\footnotesize
-\begin{tabular}{@{}lcc@{}}
-\toprule
-Decoding & A2 RGB & A2 Proposed\\
-\midrule
-Argmax (headline) & .336 / .729 & .353 / .737\\
-Logit adjustment ($\tau$=0.25) & .384 / .649 & .393 / .674\\
-Calibrated threshold & \textbf{.521} / .451 & \textbf{.563} / .419\\
-\quad + flip TTA & .523 / .451 & .563 / .421\\
-\quad + multi-scale \& flip TTA & .546 / .415 & .558 / .397\\
-\quad at 0.75$\times$ scale & .536 / .415 & .539 / .431\\
-\quad at 0.5$\times$ scale & .516 / .392 & .520 / .375\\
-\midrule
-\multicolumn{3}{@{}l}{At the calibrated threshold (1$\times$):}\\
-Frame recall & .998 & 1.000\\
-Region recall ($\geq$50\% covered / touched) & .669 / .854 & .653 / .854\\
-Recall without Graminoid-10 & .671 & .683\\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{per_clip.pdf}
-\caption{Test Active recall per clip (bars) and each clip's share of test fire pixels (dots).}
-\label{fig:clips}
-\end{figure}
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{graminoid10_maps.png}
-\caption{Graminoid-10, one frame: ground truth (left), argmax prediction (middle), Active pixels at the alarm
-threshold (right). Dark red: Active, orange: Smoldering, yellow: Warm, green: Background, black: Unknown.}
-\label{fig:maps}
-\end{figure}
 
 \begin{figure}[t]
 \centering
@@ -602,14 +567,6 @@ pp. 5108--5115.
 training of multi-modal network fail in deep learning? (Provably),'' in \textit{Proc. ICML}, 2022.
 \bibitem{ogmge} X. Peng, Y. Wei, A. Deng, D. Wang, and D. Hu, ``Balanced multimodal learning via on-the-fly gradient
 modulation,'' in \textit{Proc. IEEE/CVF CVPR}, 2022, pp. 8238--8247.
-\bibitem{flame} A. Shamsoshoara, F. Afghah, A. Razi, L. Zheng, P. Z. Ful\'e, and E. Blasch, ``Aerial imagery pile burn
-detection using deep learning: The FLAME dataset,'' \textit{Comput. Netw.}, vol. 193, 2021, Art. no. 108001.
-\bibitem{flame2} X. Chen \textit{et al.}, ``Wildland fire detection and monitoring using a drone-collected RGB/IR image
-dataset,'' \textit{IEEE Access}, vol. 10, pp. 121301--121317, 2022.
-\bibitem{flame3} B. Hopkins \textit{et al.}, ``FLAME 3 dataset: Unleashing the power of radiometric thermal UAV imagery
-for wildfire management,'' arXiv:2412.02831, 2024.
-\bibitem{corsican} T. Toulouse, L. Rossi, A. Campana, T. Celik, and M. A. Akhloufi, ``Computer vision for wildfire
-research: An evolving image dataset for processing and analysis,'' \textit{Fire Saf. J.}, vol. 92, pp. 188--194, 2017.
 \bibitem{hotsight} HotSight dataset authors, ``HotSight: Paired drone RGB--thermal imagery with pixel-level
 combustion-state labels,'' Hugging Face dataset, 2026. [Online]. Available:
 \url{https://huggingface.co/datasets/hotsightdataset/HotSight}
