@@ -264,13 +264,63 @@ def report(res):
     return "\n".join(L) + "\n"
 
 
+def clip_misses(run, clips):
+    """Where the true-Active pixels of the given test clips go (base inference, argmax and at the validation
+    threshold saved by measure()). Writes phase0/<run>/CLIP_MISSES.md and clip_misses.json; needs phase0.json."""
+    import torch
+    from wildfire.dataset import load_cached
+    from wildfire.inference import predict_tiled
+    from wildfire.model import WildfireCMX
+    cfg = read_json(run / "config.json")
+    out = Path(cfg["output_root"]) / "phase0" / run.name
+    threshold = read_json(out / "phase0.json")["thresholds"]["base"]
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    state = torch.load(run / "best.pt", map_location="cpu", weights_only=False)
+    model = WildfireCMX(state["config"], initialize_pretrained=False).to(device)
+    model.load_state_dict(state["model"], strict=True)
+    model.eval()
+    selected = [r for r in study.prepare(cfg) if r["split"] == "test" and r["clip"] in clips]
+    cms = {c: np.zeros((5, 5), np.int64) for c in clips}
+    raised = {c: np.zeros(2, np.int64) for c in clips}   # true-Active pixels, of which raised at the threshold
+    for k, record in enumerate(selected):
+        d = load_cached(record)
+        p = predict_tiled(model, d, cfg, device)
+        cms[record["clip"]] += confusion_matrix(d["label"], p.argmax(0))
+        truth = d["label"] == ACTIVE
+        raised[record["clip"]] += [int(truth.sum()), int((truth & (p[ACTIVE] >= threshold)).sum())]
+        print(f"\r[{run.name[:44]}] {k + 1}/{len(selected)}", end="", flush=True)
+    print()
+    result = {}
+    L = [f"# Where the missed fire goes: {run.name}", "",
+         f"Base inference, working grid. Share of each clip's true-Active pixels by predicted class (argmax), and "
+         f"recall at the validation threshold {threshold:.3f}.", "",
+         "| Clip | Frames | " + " | ".join(CLASSES) + " | Recall at threshold |", "|---" * 8 + "|"]
+    for c in clips:
+        row = cms[c][ACTIVE]
+        share = row / max(row.sum(), 1)
+        n, hit = raised[c]
+        result[c] = {"frames": sum(r["clip"] == c for r in selected), "active_pixels": int(row.sum()),
+                     "active_to": dict(zip(CLASSES, share.round(4).tolist())),
+                     "recall_threshold": hit / n if n else None, "confusion": cms[c].tolist()}
+        L.append(f"| {c} | {result[c]['frames']} | " + " | ".join(f"{s:.3f}" for s in share) +
+                 f" | {result[c]['recall_threshold']:.3f} |")
+    write_json(out / "clip_misses.json", result)
+    (out / "CLIP_MISSES.md").write_text("\n".join(L) + "\n", encoding="utf-8")
+    print("\n".join(L))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--run", action="append", required=True, help="run folder with best.pt and config.json")
     parser.add_argument("--limit", type=int, default=None, help="images per split (quick check)")
+    parser.add_argument("--clip-misses", nargs="+", default=None, metavar="CLIP",
+                        help="only count where the true-Active pixels of these test clips go (after a full run)")
     args = parser.parse_args()
     for run in args.run:
-        print(report(measure(Path(run), args.limit)))
+        if args.clip_misses:
+            clip_misses(Path(run), args.clip_misses)
+        else:
+            print(report(measure(Path(run), args.limit)))
 
 
 if __name__ == "__main__":

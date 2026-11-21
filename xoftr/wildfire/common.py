@@ -134,6 +134,17 @@ def normalize_config(cfg):
         raise ValueError("training.visibility_dice must be >= 0")
     if cfg["model"].get("visibility_head", "light") not in ("light", "context"):
         raise ValueError('model.visibility_head must be "light" or "context"')
+    # Optional A3 (recall recipe) keys, validated only when set, for the same reason:
+    #   training.active_tversky_weight  weight of a focal-Tversky term on the Active class (absent = 0)
+    #   training.tversky_alpha / beta   its false-negative / false-positive weights (absent = 0.7 / 0.3)
+    #   training.ema_decay              exponential moving average of the weights, used for validation and best.pt
+    if cfg["training"].get("active_tversky_weight", 0.0) < 0:
+        raise ValueError("training.active_tversky_weight must be >= 0")
+    for key in ("tversky_alpha", "tversky_beta"):
+        if key in cfg["training"] and not 0 <= cfg["training"][key] <= 1:
+            raise ValueError(f"training.{key} must be in [0, 1]")
+    if "ema_decay" in cfg["training"] and not 0 < cfg["training"]["ema_decay"] < 1:
+        raise ValueError("training.ema_decay must be in (0, 1)")
     # RGB-only CLAHE (lightness channel) on the network input, applied after any degradation. Random scale range.
     cfg["data"].setdefault("rgb_clahe", False)
     cfg["data"].setdefault("scale_range", [1.0, 1.0])

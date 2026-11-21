@@ -275,6 +275,76 @@ def test_new_a2_keys_are_validated_but_leave_existing_run_names_alone(scfg):
     assert new["run_name"] != old["run_name"]
 
 
+def test_new_a3_keys_are_validated_but_leave_existing_run_names_alone(scfg):
+    old = studies.configure(scfg, studies.VANILLA, "graminoid", 1)
+    assert not {"active_tversky_weight", "tversky_alpha", "ema_decay"} & set(old["training"])   # no new defaults
+    for key, value in (("training.active_tversky_weight", -1), ("training.tversky_alpha", 1.5),
+                       ("training.ema_decay", 1.0), ("training.ema_decay", 0)):
+        with pytest.raises(ValueError):
+            studies.configure(scfg, {**studies.VANILLA, key: value}, "graminoid", 1)
+    new = studies.configure(scfg, {**studies.VANILLA, "training.ema_decay": 0.999}, "graminoid", 1)
+    assert new["run_name"] != old["run_name"]
+
+
+def test_focal_tversky_punishes_missed_fire_more_than_false_alarms():
+    from wildfire.model import focal_tversky_loss
+    target = torch.full((1, 8, 8), 3, dtype=torch.long)
+    target[:, :4, :4] = 0                                            # 16 Active pixels
+    target[:, 7, 7] = 255                                            # ignored pixel
+
+    def logits_for(active_mask):
+        out = torch.full((1, 5, 8, 8), -8.0)
+        out[:, 3] = 8.0
+        out[:, 0][active_mask] = 16.0
+        return out
+    perfect = target == 0
+    missed = perfect.clone()
+    missed[:, :2, :4] = False                                        # 8 Active pixels missed
+    extra = perfect.clone()
+    extra[:, 4:6, :4] = True                                         # 8 false Active pixels
+    assert focal_tversky_loss(logits_for(perfect), target) < 0.01
+    assert focal_tversky_loss(logits_for(missed), target) > focal_tversky_loss(logits_for(extra), target)
+    none = torch.full((1, 8, 8), 3, dtype=torch.long)
+    assert focal_tversky_loss(logits_for(torch.zeros_like(perfect)), none) < 0.02   # no fire, none predicted
+    logits = logits_for(missed).requires_grad_()
+    focal_tversky_loss(logits, target).backward()
+    assert torch.isfinite(logits.grad).all()
+
+
+def test_ema_weights_are_validated_saved_and_resumed(tmp_path, scfg):
+    from wildfire.registration import prepare_cache
+    from wildfire.train import train
+    torch.set_num_threads(2)
+    cfg = copy.deepcopy(scfg)
+    cfg["training"].update(epochs=2, ema_decay=0.5, active_tversky_weight=1.0, class_weights=True)
+    cfg = normalize_config(cfg)
+    records = prepare_cache(cfg, make_records(tmp_path))
+    best = train(cfg, records)
+    out = best.parent
+    saved, last = torch.load(best, weights_only=False), torch.load(out / "last.pt", weights_only=False)
+    assert saved["weights"] == "ema" and "ema" in last
+    ema_model = {k[len("module."):]: v for k, v in last["ema"].items() if k.startswith("module.")}
+    if saved["epoch"] == last["epoch"]:                              # best.pt holds the average, not the raw weights
+        assert all(torch.equal(ema_model[k], v) for k, v in saved["model"].items())
+        assert any(not torch.equal(last["model"][k], v) for k, v in saved["model"].items() if v.is_floating_point())
+    cfg["training"]["epochs"] = 3
+    write_json(out / "config.json", cfg)
+    train(cfg, records, resume=True)                                 # resume restores the average too
+    assert torch.load(out / "last.pt", weights_only=False)["epoch"] == 2
+
+
+def test_a3_settings_reuse_the_a2_reference_and_change_only_the_recipe():
+    import importlib.util
+    path = PROJECT / "ablations" / "A3_recall_recipe" / "a3_settings.py"
+    spec = importlib.util.spec_from_file_location("a3_settings", path)
+    A3 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(A3)
+    changed = {k for k in A3.RECIPE if A3.RECIPE[k] != A3.REFERENCE.get(k)}
+    assert changed == {"training.class_weights", "training.active_tversky_weight", "data.scale_range",
+                       "training.ema_decay"}
+    assert A3.REFERENCE_EPOCHS == 15 and A3.RECIPE_EPOCHS == 30
+
+
 def test_context_visibility_head_starts_from_the_dark_channel_prior(scfg):
     from wildfire.model import ContextVisibilityHead, WildfireCMX
     from wildfire.train import visibility_loss

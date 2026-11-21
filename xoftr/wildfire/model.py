@@ -241,6 +241,19 @@ class WildfireCMX(nn.Module):
         return outputs
 
 
+def focal_tversky_loss(logits, target, cls=0, alpha=0.7, beta=0.3, gamma=4 / 3):
+    """Focal-Tversky loss for one class (Abraham & Khan, 2019): (1 - TI)^(1/gamma), with the Tversky index
+    TI = TP / (TP + alpha*FN + beta*FP) on soft predictions over the labelled pixels of the batch. alpha > beta
+    weights missed pixels more than false alarms, i.e. favours recall. A batch with no pixel of the class that
+    predicts none scores 0 (the +1 smoothing makes TI = 1)."""
+    valid = (target != 255).float()
+    p = logits.softmax(1)[:, cls] * valid
+    g = (target == cls).float() * valid
+    tp, fn, fp = (p * g).sum(), ((1 - p) * g).sum(), (p * (1 - g)).sum()
+    ti = (tp + 1.0) / (tp + alpha * fn + beta * fp + 1.0)
+    return (1 - ti).clamp(min=1e-6) ** (1 / gamma)
+
+
 def segmentation_loss(logits, target, class_weights, dice_weight):
     valid = target != 255
     if not valid.any():

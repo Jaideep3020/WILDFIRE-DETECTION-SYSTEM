@@ -14,7 +14,7 @@ from .common import atomic_torch_save, read_json, run_dir, seed_all, select_devi
 from .dataset import TrainingDataset, load_cached
 from .inference import predict_tiled
 from .metrics import confusion_matrix, summarize
-from .model import WildfireCMX, segmentation_loss
+from .model import WildfireCMX, focal_tversky_loss, segmentation_loss
 
 
 def worker_seed(worker_id):
@@ -126,6 +126,13 @@ def train(cfg, records, resume=False):
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=cfg["training"]["epochs"])
     scaler = torch.amp.GradScaler("cuda", enabled=device.type == "cuda" and cfg["training"]["amp"])
     t = cfg["training"]
+    # training.ema_decay: an exponential moving average of the weights (buffers included) is what gets validated
+    # and saved as best.pt; it smooths the epoch-to-epoch noise that checkpoint selection on a small validation
+    # set is sensitive to. last.pt keeps both the raw weights (to continue training) and the average.
+    ema = None
+    if t.get("ema_decay"):
+        from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
+        ema = AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(t["ema_decay"]), use_buffers=True)
     weights = class_weights(records).to(device) if t.get("class_weights", True) else None
     select_metric = t.get("select_metric", "mIoU")
     start, best, stale, history, best_epoch = 0, -float("inf"), 0, [], None
@@ -139,6 +146,10 @@ def train(cfg, records, resume=False):
         start, stale, history = state["epoch"] + 1, state["stale"], state["history"]
         best = state.get("best_score", state.get("best_mIoU"))   # older checkpoints only stored best_mIoU
         best_epoch = state.get("best_epoch")
+        if ema is not None:
+            if "ema" not in state:
+                raise ValueError("Resuming with training.ema_decay but last.pt has no weight average")
+            ema.load_state_dict(state["ema"])
         torch.set_rng_state(state["torch_rng"])
         random.setstate(state["python_rng"])
         np.random.set_state(state["numpy_rng"])
@@ -158,6 +169,9 @@ def train(cfg, records, resume=False):
                 logits, aux = model(batch["rgb"], batch["ir"], batch["valid"], batch["reliability"],
                                     haze=batch.get("haze"), return_aux=True)
                 loss = segmentation_loss(logits.float(), batch["target"], weights, t["dice_weight"])
+                if t.get("active_tversky_weight", 0.0) > 0:   # recall-weighted term on Active (class 0)
+                    loss = loss + t["active_tversky_weight"] * focal_tversky_loss(
+                        logits.float(), batch["target"], 0, t.get("tversky_alpha", 0.7), t.get("tversky_beta", 0.3))
                 visibility = visibility_loss(aux, batch.get("smoke"), batch.get("smoke_mask"),
                                              t.get("visibility_dice", 0.0))
                 if visibility is not None and t.get("visibility_weight", 0.0) > 0:
@@ -171,9 +185,12 @@ def train(cfg, records, resume=False):
             torch.nn.utils.clip_grad_norm_(model.parameters(), cfg["training"]["gradient_clip"])
             scaler.step(optimizer)
             scaler.update()
+            if ema is not None:
+                ema.update_parameters(model)
             total += float(loss.detach()) * len(batch["rgb"])
             samples += len(batch["rgb"])
-        val = validate(model, records, cfg, device)
+        scored = ema.module if ema is not None else model   # the weights that are validated and kept
+        val = validate(scored, records, cfg, device)
         if val["mIoU"] is None:
             raise RuntimeError("Validation produced no valid pixels")
         score = selection_score(val, t)
@@ -196,9 +213,12 @@ def train(cfg, records, resume=False):
                  "torch_rng": torch.get_rng_state(), "python_rng": random.getstate(), "numpy_rng": np.random.get_state(),
                  "loader_rng": generator.get_state(),
                  "cuda_rng": torch.cuda.get_rng_state_all() if device.type == "cuda" else None}
+        if ema is not None:
+            state["ema"] = ema.state_dict()
         atomic_torch_save(state, output / "last.pt")
         if improved:
-            atomic_torch_save({"model": model.state_dict(), "config": cfg, "epoch": epoch, "val_metrics": val}, output / "best.pt")
+            atomic_torch_save({"model": scored.state_dict(), "config": cfg, "epoch": epoch, "val_metrics": val,
+                               "weights": "ema" if ema is not None else "raw"}, output / "best.pt")
         write_json(output / "history.json", history)
         write_json(output / "last_validation.json", val)
         with (output / "history.csv").open("w", newline="", encoding="utf-8") as f:
