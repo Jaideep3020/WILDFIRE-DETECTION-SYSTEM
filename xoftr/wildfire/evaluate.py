@@ -16,7 +16,8 @@ from tqdm.auto import tqdm
 from . import CLASSES, COLORS
 from .anomaly import anomaly_candidates
 from .common import file_sha, read_json, run_dir, select_device, write_json
-from .dataset import corrupt_rgb, load_cached, read_mask, read_rgb, supplied_homography
+from .dataset import (SMOKE_KINDS, corrupt_rgb, corrupt_thermal, load_cached, read_mask, read_rgb,
+                      smoke_opacity, supplied_homography)
 from .inference import predict_tiled
 from .metrics import BinaryPR, confusion_matrix, summarize
 from .model import WildfireCMX
@@ -81,16 +82,25 @@ def evaluate(cfg, records, checkpoint=None, split=None, corruption="none", sever
     thresholds = calibration["thresholds"] if calibration is not None else {}
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
+    alarm_rule = cfg["evaluation"].get("alarm_rule", "argmax_and_threshold")
+    visibility = {"frames": 0, "mae": 0.0, "intersection": 0, "union": 0}
     for record in tqdm(selected, desc=f"Evaluate {label}"):
         d = load_cached(record)
+        true_opacity = smoke_opacity(d["rgb"], severity) if corruption in SMOKE_KINDS else np.zeros(d["rgb"].shape[:2], np.float32)
         d["rgb"] = corrupt_rgb(d["rgb"], corruption, severity)
+        d["ir"], d["valid"] = corrupt_thermal(d["ir"], d["valid"], corruption, severity)
         if corruption == "thermal_off":  # missing-modality test
-            d["valid"] = np.zeros_like(d["valid"])
             d["reliability"] = np.float32(0.0)
         if device.type == "cuda":
             torch.cuda.synchronize()
         start = time.perf_counter()
-        small = predict_tiled(model, d, cfg, device)
+        small, predicted_opacity = predict_tiled(model, d, cfg, device, with_opacity=True)
+        if predicted_opacity is not None:
+            # Does the visibility head find the TEST smoke (a generator it never saw)? Working grid; 0 = no smoke.
+            visibility["frames"] += 1
+            visibility["mae"] += float(np.abs(predicted_opacity - true_opacity).mean())
+            visibility["intersection"] += int(((predicted_opacity > 0.3) & (true_opacity > 0.3)).sum())
+            visibility["union"] += int(((predicted_opacity > 0.3) | (true_opacity > 0.3)).sum())
         if device.type == "cuda":
             torch.cuda.synchronize()
         seconds = time.perf_counter() - start
@@ -120,7 +130,8 @@ def evaluate(cfg, records, checkpoint=None, split=None, corruption="none", sever
             if i < 2:
                 pr[name].update(probs[i], truth == i)
                 threshold = thresholds.get(name, cfg["evaluation"]["alarm_probability"])
-                regions = components((pred == i) & (probs[i] >= threshold), probs[i], cfg["evaluation"]["alarm_min_pixels"])
+                raised = probs[i] >= threshold if alarm_rule == "threshold" else (pred == i) & (probs[i] >= threshold)
+                regions = components(raised, probs[i], cfg["evaluation"]["alarm_min_pixels"])
                 detections[name] = regions
                 truth_regions = components(truth == i, np.ones_like(probs[i]), cfg["evaluation"]["alarm_min_pixels"])
                 frame_cm[name][int(bool(truth_regions)), int(bool(regions))] += 1
@@ -133,6 +144,8 @@ def evaluate(cfg, records, checkpoint=None, split=None, corruption="none", sever
             Image.fromarray(colour).save(dest / "colour.png")
             uncertainty = -(probs * np.log(np.maximum(probs, 1e-8))).sum(0) / np.log(5)
             Image.fromarray(np.uint8(np.clip(uncertainty * 255, 0, 255))).save(dest / "uncertainty.png")
+            if predicted_opacity is not None:   # where the model believes smoke hides the RGB (working grid)
+                Image.fromarray(np.uint8(np.clip(predicted_opacity * 255, 0, 255))).save(dest / "visibility_opacity.png")
             if cfg["evaluation"]["save_overlays"]:
                 original = corrupt_rgb(read_rgb(record["rgb"]), corruption, severity)
                 Image.fromarray(np.uint8(0.6 * original + 0.4 * colour)).save(dest / "overlay.jpg", quality=90)
@@ -151,7 +164,19 @@ def evaluate(cfg, records, checkpoint=None, split=None, corruption="none", sever
                        "class_percentages": {n: row[n + "_pct"] for n in CLASSES},
                        "registration": report, "semantic_unknown_is_not_uncertainty": True})
         rows.append(row)
+    curves = {name: curve.result() for name, curve in pr.items()}
     result = {"full_rgb": summarize(full_cm), "supplied_reference_footprint": summarize(footprint_cm),
+              # Pixels the thermal camera does not see: fusion cannot help there (RGB only).
+              "outside_reference_footprint": summarize(full_cm - footprint_cm),
+              # Pixel recall / precision when a pixel is called a class as soon as its probability reaches the
+              # calibrated threshold (the detection operating point; argmax scores are in full_rgb).
+              "operating_point": {n: operating_point(curves[n], thresholds.get(n, cfg["evaluation"]["alarm_probability"]))
+                                  for n in CLASSES[:2]},
+              "alarm_rule": alarm_rule,
+              "visibility_estimation": None if not visibility["frames"] else {
+                  "frames": visibility["frames"], "mean_abs_error": visibility["mae"] / visibility["frames"],
+                  "smoke_IoU_at_0.3": visibility["intersection"] / visibility["union"] if visibility["union"] else None,
+                  "reference": "test-time smoke opacity (smoke kinds) or 0 (no smoke), working grid"},
               "frames": len(selected), "registration_unavailable_frames": failures,
               "segmentation_seconds_per_frame": elapsed / len(selected),
               "peak_gpu_memory_bytes": torch.cuda.max_memory_allocated(device) if device.type == "cuda" else None,
@@ -165,8 +190,8 @@ def evaluate(cfg, records, checkpoint=None, split=None, corruption="none", sever
                         "Entropy is an uncertainty heuristic, not calibrated correctness probability.",
                         "Timing excludes cached XoFTR registration and export IO."]}
     write_json(output / "metrics.json", result)
-    for name, curve in pr.items():
-        write_json(output / f"{name}_pr.json", curve.result())
+    for name, curve in curves.items():
+        write_json(output / f"{name}_pr.json", curve)
     with (output / "per_image.csv").open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -176,6 +201,30 @@ def evaluate(cfg, records, checkpoint=None, split=None, corruption="none", sever
     write_json(output / "class_mapping.json", {str(i+1): n for i, n in enumerate(CLASSES)})
     print(f"mIoU={result['full_rgb']['mIoU']:.4f}; macro-F1={result['full_rgb']['macro_F1']:.4f}; saved {output}")
     return output
+
+
+def operating_point(curve, threshold):
+    """Pixel recall / precision of 'probability >= threshold' read off a BinaryPR curve (bins of 1/(bins-1))."""
+    if curve["approximate_average_precision"] is None:
+        return {"threshold": threshold, "recall": None, "precision": None}
+    k = int(round((1 - threshold) * (curve["bins"] - 1)))
+    k = min(max(k, 0), curve["bins"] - 1)
+    return {"threshold": threshold, "recall": curve["recall"][k], "precision": curve["precision"][k]}
+
+
+def choose_threshold(curve, objective="f1", min_precision=0.3):
+    """Alarm threshold from a VALIDATION PR curve.
+    f1                  : the threshold with the best pixel F1 (original rule).
+    recall_at_precision : the threshold with the highest recall whose precision is still >= min_precision
+                          (a missed fire is the costly error); falls back to best F1 if no threshold qualifies."""
+    p, r = np.array(curve["precision"], float), np.array(curve["recall"], float)
+    if objective == "recall_at_precision":
+        ok = np.flatnonzero(p >= min_precision)
+        if ok.size:
+            best = ok[np.argmax(r[ok])]
+            return float(curve["threshold"][int(best)])
+    f1 = 2 * p * r / np.maximum(p + r, 1e-8)
+    return float(curve["threshold"][int(f1.argmax())])
 
 
 def binary_summary(cm):
@@ -191,14 +240,17 @@ def calibrate(cfg, records, checkpoint=None):
     # Select pixel thresholds from validation PR curves only. Region-size rule remains configured.
     output = evaluate(cfg, records, checkpoint=checkpoint, split="val", output_suffix="_calibration", save_outputs=False, use_calibrated=False)
     thresholds = {}
+    ev = cfg["evaluation"]
+    objective, floor = ev.get("calibration_objective", "f1"), ev.get("calibration_min_precision", 0.3)
     for name in CLASSES[:2]:
         curve = read_json(output / f"{name}_pr.json")
         if curve["approximate_average_precision"] is None:
             raise ValueError(f"No {name} positives in validation; cannot calibrate its threshold")
-        p, r = np.array(curve["precision"]), np.array(curve["recall"])
-        f1 = 2*p*r / np.maximum(p+r, 1e-8)
-        thresholds[name] = float(curve["threshold"][int(f1.argmax())])
+        thresholds[name] = choose_threshold(curve, objective, floor)
     checkpoint = Path(checkpoint) if checkpoint else run_dir(cfg) / "best.pt"
+    description = ("maximum approximate pixel F1" if objective == "f1"
+                   else f"highest approximate pixel recall with precision >= {floor}")
     write_json(run_dir(cfg) / "alarm_thresholds.json", {"thresholds": thresholds, "source_split": "val", "checkpoint_sha256": file_sha(checkpoint),
-               "objective": "maximum approximate pixel F1; argmax segmentation requirement and region-size filter applied subsequently"})
+               "objective": f"{description}; alarm rule '{ev.get('alarm_rule', 'argmax_and_threshold')}' and "
+                            "region-size filter applied subsequently"})
     return thresholds

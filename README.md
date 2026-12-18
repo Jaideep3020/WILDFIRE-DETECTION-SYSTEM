@@ -5,9 +5,19 @@ pipeline that runs in Google Colab and can be developed on any laptop.
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Jaideep3020/WILDFIRE-DETECTION-SYSTEM/blob/main/xoftr/xoftr_pipeline.ipynb)
 
-> **Status.** The vanilla baseline (study A1) has been run on the real HotSight data on a GPU (15 epochs, graminoid split). Results are in
-> [section 11.1](#111-baseline-results-study-a1-full-run). The remaining ablation studies have not run yet. Each experiment uses one random seed,
-> so treat the scores as preliminary. No `LICENSE` file exists yet.
+> **Status (preliminary results).** Every experiment uses only the **HotSight** dataset, trains on the Canopy burn site and
+> tests on the held-out Graminoid site, with one random seed.
+>
+> | Study | What it tested | Outcome |
+> |---|---|---|
+> | A1 | Vanilla baseline | Test Active recall about 0.38–0.40 |
+> | A2 | Smoke-aware fusion | Did not beat the RGB reference |
+> | Phase 0 | Measurement, no training | Found where recall is lost |
+> | A3 | Recall training recipe | Helps: validation recall +0.046 clean, +0.040 under smoke |
+> | A4 | Phase 2 fusion | Implemented and tested, **not trained yet** |
+>
+> Results: [section 11](#11-results). Method and parameters: [section 8](#8-methodology). Course report (IEEE format, 8 pages):
+> [`report/Final_Report_CSD361.pdf`](report/Final_Report_CSD361.pdf). No `LICENSE` file exists yet.
 
 ## Contents
 
@@ -37,10 +47,27 @@ pipeline that runs in Google Colab and can be developed on any laptop.
 thermal shows heat but is low-resolution and sits at a different position and field of view. The project tests whether
 **aligning the thermal image to RGB and fusing the two** improves pixel-level segmentation of fire on a burn site the model has not seen.
 
+**Research goal.** Detect active wildfire (and smoke-hidden fire) with **higher pixel recall**, robustly under smoke, using RGB,
+thermal aligned by XoFTR, and the HotSight dataset. Active-fire recall is the main metric, always reported next to precision.
+
 **Approach.**
 1. **Align** each thermal image to its RGB image with **XoFTR** (pretrained or fine-tuned on this domain), producing a homography and a warped thermal image.
 2. **Segment** with **MiT** transformer encoders and a **SegFormer MLP decoder**, comparing RGB-only, thermal-only, early (stacked-input), CMX feature fusion and a gated CMX variant.
 3. **Compare** every variant with an RGB-only baseline in an ablation study; choose settings on a validation split; report on a held-out burn site.
+4. **Stress-test** under synthetic smoke (fractal smoke generator, four density levels) and darkness, and decide every step on validation only.
+
+**Methodology flow (step-by-step studies, `xoftr/ablations/`).** Each box is one study; arrows show what is carried forward.
+
+```mermaid
+flowchart LR
+    D[("HotSight Data/<br/>951 RGB-thermal pairs")] --> P["Preparation<br/>audit, XoFTR alignment<br/>(pooled, manual fallback)"]
+    P --> A1["A1 baseline<br/>RGB vs RGB+thermal (stacked)<br/>test recall 0.38 / 0.40"]
+    A1 --> A2["A2 smoke-aware fusion<br/>CLAHE, smoke training,<br/>visibility-gated CMX"]
+    A2 -->|"claim not met:<br/>gate ignores smoke map"| P0["Phase 0 measurement<br/>thresholds, scale, per-clip<br/>(no training)"]
+    P0 --> A3["A3 recall recipe (RGB)<br/>focal-Tversky, scale 0.4-1.4,<br/>30 epochs, EMA: HELPS"]
+    A3 --> TC["Thermal-only check<br/>heat representation<br/>val AP 0.198: continue"]
+    TC --> A4["A4 Phase 2 fusion<br/>modality dropout, thermal aux loss,<br/>no leak, smoke-aware gate<br/>(not trained yet)"]
+```
 
 **What the repository gives you.**
 
@@ -71,6 +98,9 @@ thermal shows heat but is low-resolution and sits at a different position and fi
 | understand the baseline and how each ablation differs | [9](#9-experiments-the-baseline-and-the-ablation-study) |
 | read how results are validated, tested and evaluated | [10](#10-validation-testing-and-evaluation) |
 | see the results | [11](#11-results) |
+| read the course report (IEEE format) and see which command produced each table | [report/Final_Report_CSD361.pdf](report/Final_Report_CSD361.pdf), [SUBMISSION.md](SUBMISSION.md) |
+| see the study flow, the parameters of each study and the dataset used | [1](#1-overview), [8.8](#88-study-settings-and-parameters-xoftrablations), [5](#5-data) |
+| understand why recall is low and what is planned | [11.4](#114-phase-0-why-recall-is-low), [RECALL_PLAN.md](xoftr/ablations/RECALL_PLAN.md) |
 | push results to GitHub | [12](#12-publishing-results-to-github) |
 | fix an error | [15](#15-troubleshooting-and-faq) |
 | understand the code layout | [3](#3-repository-structure-and-git-workflow) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
@@ -86,7 +116,11 @@ requirements.txt  pytest.ini     root shortcuts: `pip install -r requirements.tx
 .github/                 CI workflow (tests.yml) and pull request template
 docs/                    ARCHITECTURE.md, HYPERPARAMETERS.md, USAGE.md, FACTS_LEDGER.md; 01_/02_ are early design notes (partly outdated)
 published_results/       values-only results exported by step 18 (on `results/...` branches and, once merged, on the code branch)
+report/                  course report: paper.tex (IEEE), Final_Report_CSD361.pdf/.docx, figures/, make_figures.py, numbers.json
+SUBMISSION.md            short guide that maps each table and figure of the report to the command and result file behind it
 xoftr/
+  ablations/             step-by-step studies: A1_baseline/, A2_smoke_aware_fusion/, A3_recall_recipe/, A4_phase2_fusion/,
+                         phase0_measure.py, phase2_thermal_check.py, RECALL_PLAN.md (research plan for recall)
   xoftr_pipeline.ipynb   Colab notebook, one cell per step
   steps/                 00-07 single-purpose steps; 10-17 baseline, ablations, final runs, robustness, report; 18 export
   check_setup.py         checks Python, packages, GPU, weights, dataset and free disk space, and says how to fix problems
@@ -189,23 +223,40 @@ are a last resort and make results not comparable with runs that used 512. Keep 
 ### 4.6 Verify the setup
 
 `python xoftr/check_setup.py` prints `[ok]`, `[warn]` or `[fail]` per item with a fix line (it installs and downloads nothing). `bootstrap.py` should leave
-`weights/mit_b0_imagenet.pth` and `weights/mit_b2_imagenet.pth`. `python -m pytest -q` should report `20 passed, 1 skipped` (the skipped test needs `weights/weights_xoftr_640.ckpt`).
+`weights/mit_b0_imagenet.pth` and `weights/mit_b2_imagenet.pth`. `python -m pytest -q` should report `67 passed` (a test that needs `weights/weights_xoftr_640.ckpt` is skipped without it).
 
 ---
 
 ## 5. Data
 
-**Dataset:** HotSight, [hotsightdataset/HotSight](https://huggingface.co/datasets/hotsightdataset/HotSight). These facts come from the dataset card, not from files in this repository; the split counts are checked in code.
+**Dataset:** HotSight, [hotsightdataset/HotSight](https://huggingface.co/datasets/hotsightdataset/HotSight). **It is the only dataset used in this
+project**: every model is trained, validated and tested on HotSight's labelled `Data/` folder. No other wildfire dataset (for example FLAME, which an
+early design note in `docs/01_pipeline_design.md` mentions) is used, and HotSight's 2,214 pseudo-labelled frames are not used yet. The smoke in the
+robustness tests is **synthetic**, generated in code on the HotSight RGB images (section 8.3), not taken from another dataset. These facts come from the
+dataset card; the split counts are checked in code.
 
 | Item | Value |
 |---|---|
 | Content | 951 hand-labelled RGB-thermal frame pairs from two prescribed burns: Canopy (496) and Graminoid (455) |
+| Sites | **Canopy**: forest with tree cover, flown at 30–35 m. **Graminoid**: open grassland, flown at 61 m, so fire looks about half as large |
+| Clips | frames come in short flight clips (for example Graminoid-06 ... Graminoid-12); one clip, Graminoid-10, holds 36% of the test fire pixels |
 | RGB | 2688 x 1512 PNG |
 | Thermal | 640 x 360 colourised PNG, upscaled on board from a 160 x 120 sensor, not radiometric |
 | Labels | ASCII digits per pixel: 1 Active, 2 Smoldering, 3 Warm, 4 Background, 5 Unknown (Unknown is a scored class) |
 | Alignment | hand-fitted IR-to-RGB homography per frame range (`homography.json`) |
 | Splits (official CSVs) | graminoid-out 427 / 69 / 455 and canopy-out 406 / 49 / 496 (train / val / test); checked in `xoftr/wildfire/dataset.py:144` |
 | Licence | pending according to the dataset card; check before redistributing |
+
+**Split used for every reported result:** the official **graminoid-out** split: train 427 and validation 69 frames, both from Canopy; test 455 frames,
+all from Graminoid, never used for training or for any choice. This is a cross-site test: different vegetation, altitude and labelling style.
+
+| Class (label digit) | Meaning |
+|---|---|
+| Active (1) | open flame; the main target |
+| Smoldering (2) | burning without flame |
+| Warm (3) | heated ground or recently burnt material |
+| Background (4) | unburnt scene |
+| Unknown (5) | material that cannot be assessed (for example under dense smoke) |
 
 Labels were drawn on the RGB frames, so thermal is evidence, not ground truth. The thermal camera covers a narrower view than the RGB camera, so part of each RGB
 frame has no thermal data. Active covers under 4% of pixels in every split (about 2.7% overall in the audit). Each split holds one **burn site out** as the test set; whole
@@ -341,6 +392,7 @@ interrupted model continues from its last finished epoch (not mid-epoch). The au
 2. Which fusion level works best here: input stacking, CMX feature fusion, or gated CMX?
 3. Does per-image XoFTR alignment (pretrained, fine-tuned, pooled over a frame range) give better segmentation than the dataset's hand-fitted homography?
 4. How do the models degrade under synthetic fog, smoke, darkness, blur, and when the thermal image is unavailable?
+5. **(Current focus)** Why is Active-fire recall low on the unseen site, and which changes raise it without losing precision?
 
 ### 8.2 Image and tensor sizes
 
@@ -406,6 +458,51 @@ Counts were computed by importing the models; every variant except `early` insta
 - **Inference:** sliding 512 x 512 tiles, stride 384, averaged softmax, resized to the original grid, argmax.
 - **Detection** is derived from the masks: connected components (8-connectivity) of Active/Smoldering of at least 16 pixels give boxes, centroids and mean probabilities (`regions.json`); probability thresholds are chosen on validation (maximum pixel F1). There is no separate detector network.
 
+### 8.7 Synthetic smoke (training and test)
+
+HotSight has few frames with heavy smoke, so smoke is **added in code** to the RGB image. Each pixel is blended toward a smoke colour with an
+opacity `o` between 0 (clear) and 1 (fully hidden): `rgb' = (1 - o) * rgb + o * smoke_colour`. The thermal image is left unchanged, because
+long-wave infrared passes through smoke far better than visible light.
+
+| Use | Generator | Opacity |
+|---|---|---|
+| **Test only** (never in training) | fractal-noise plume | `o = min(1.6 x level x noise, 0.97)` for level 0.4, 0.6, 0.8, 1.0 |
+| Training (A2, A3, A4) | three different generators: soft plumes, a near-uniform veil, a broad drifting cloud ("billow"); 70% of crops | severity drawn from 0.2–0.9; the exact opacity map is kept as the target of the visibility head |
+
+Measured on the test images:
+
+| Test smoke level | Mean opacity | Pixels with o > 0.3 | Pixels with o > 0.6 (dense) |
+|---|---|---|---|
+| 0.4 | 0.32 | 54% | 1% |
+| 0.6 | 0.47 | 80% | 27% |
+| 0.8 | 0.62 | 90% | 54% |
+| 1.0 | 0.73 | 94% | 70% |
+
+"Dusk" adds 50% darkness on top of smoke 0.8. Under the training `footprint` label rule, pixels hidden by dense smoke (o > 0.6) and outside the thermal
+view get no loss, since nothing can see the material there.
+
+### 8.8 Study settings and parameters (`xoftr/ablations/`)
+
+Shared by every study below: MiT-B0 encoder (ImageNet weights), SegFormer decoder (256 channels), AdamW, learning rate 6e-5, weight decay 0.01,
+cosine schedule, mixed precision, gradient clip 1.0, batch 4, 512 x 512 crops (4 per image per epoch) at the 1344 x 756 working resolution, flips,
+seed 42. The checkpoint is the epoch with the best **validation Active recall** whose Active precision is at least 0.3. Early stopping
+after 8 epochs without a gain. Hardware: one laptop RTX 4060 (8 GB).
+
+| Setting | A1 vanilla | A2 RGB reference | A2 proposed | A3 recall recipe | A4 Phase 2 fusion |
+|---|---|---|---|---|---|
+| Model | `rgb`, `early` | `rgb` | `cmx_vis` (visibility-gated CMX) | `rgb` | `cmx_vis` |
+| Alignment | manual homography | XoFTR pooled, manual fallback | XoFTR pooled, manual fallback | XoFTR pooled, manual fallback | XoFTR pooled, manual fallback |
+| RGB input | as recorded | CLAHE | CLAHE | CLAHE | CLAHE |
+| Thermal input | colour palette | (not used) | colour palette | (not used) | relative-heat channel + random gain/offset |
+| Loss | cross-entropy | cross-entropy | cross-entropy + smoke-opacity loss (BCE + Dice) | class-weighted CE + focal-Tversky on Active (α 0.7, β 0.3) | A3 loss + opacity loss + thermal auxiliary loss (0.3) |
+| Augmentation | flips | smoke 70%, dark 20%, scale 0.6–1.4 | same | smoke, dark, scale **0.4–1.4** | A3 + thermal dropout 50%, RGB dropout 10% |
+| Epochs | 15 | 15 | 15 | 30, weight EMA 0.999 | 30, weight EMA 0.999 |
+| Fusion details | stacked input | — | gate = alignment trust x σ(net(features, opacity)) | — | no thermal leak outside view; gate + κ·(opacity − 0.5), κ learned at 20x lr |
+| Decision rule | — | reference | val smoke-0.8 recall > reference | val clean and smoke-0.8 recall both +0.03 | val smoke-0.8 recall +0.03, clean −0.03 at most |
+
+**Detection operating point.** Besides the plain argmax, each run picks an Active **alarm threshold** on validation: the threshold with the highest recall
+whose precision is still at least 0.3. Test recall is reported at both.
+
 All hyperparameters with their source lines: **[docs/HYPERPARAMETERS.md](docs/HYPERPARAMETERS.md)**.
 
 ---
@@ -438,13 +535,27 @@ The newer, step-by-step route runs **one study at a time**. It starts from a van
 
 | Study | What it tests | Status |
 |---|---|---|
-| [A1](xoftr/ablations/A1_baseline/README.md) | Vanilla RGB-only baseline, vanilla RGB + thermal, XoFTR matching pairs | done ([results](#111-baseline-results-study-a1-full-run)) |
-| A2–A9 | Hyperparameters, loss and imbalance for recall, pre-processing, fusion, alignment, robustness training, encoder size, alarm threshold | planned, added one at a time ([overview](xoftr/ablations/README.md)) |
+| [A1](xoftr/ablations/A1_baseline/README.md) | Vanilla RGB-only baseline, vanilla RGB + thermal, XoFTR matching pairs | done ([results](#111-baseline-results-study-a1-full-run)); re-analysed under the scoring rules below from the same data (`ablations/A1_baseline/reanalyse.py`, no retraining) |
+| [A2](xoftr/ablations/A2_smoke_aware_fusion/README.md) | Robust detection under smoke and low visibility: RGB-only CLAHE, XoFTR alignment (pooled per frame range, checked at hand-clicked landmarks), smoke/darkness/scale training, and CMX fusion whose gate uses a visibility head supervised with the exact smoke opacity. Chosen by validation Active recall under smoke | done; claim **not met** ([results](#113-study-a2-smoke-aware-fusion)) |
+| Phase 0 (`phase0_measure.py`) | No training: decoding rules (argmax, alarm threshold, logit adjustment), test-time scale, per-clip recall, where missed fire goes | done ([results](#114-phase-0-why-recall-is-low)) |
+| [A3](xoftr/ablations/A3_recall_recipe/) | Stronger RGB recipe for recall: class-weighted CE + focal-Tversky on Active, scale 0.4–1.4, 30 epochs, weight EMA | done; **helps** ([results](#115-study-a3-recall-recipe)) |
+| Thermal check (`phase2_thermal_check.py`) | Thermal-only model, 4 epochs, relative-heat thermal: does thermal alone carry fire evidence? | done; passes the stop rule ([results](#116-phase-2-thermal-only-check)) |
+| [A4](xoftr/ablations/A4_phase2_fusion/) | Phase 2 fusion on the A3 recipe: heat thermal, modality dropout, thermal auxiliary loss, no thermal leak, smoke-aware gate | implemented and tested, **not trained yet** |
+
+The plan behind A3 and A4 (causes of low recall, the literature it draws on, stop rules) is in [`xoftr/ablations/RECALL_PLAN.md`](xoftr/ablations/RECALL_PLAN.md).
+
+Scoring rules for every study:
+- **Checkpoint:** the run keeps the checkpoint with the best validation **Active recall**, as long as Active precision is at least 0.3.
+- **Recall:** both **pixel recall** (how much of the fire is outlined) and **frame recall** (was the fire noticed) are reported.
+- **Seeds:** each setting can run with several **seeds**, and tables show the mean ± spread.
+- **Directions:** studies can run in **both directions**: held out Graminoid, and held out Canopy.
 
 Run A1 from `xoftr/` after steps 0 and 1:
 ```bash
-python ablations/A1_baseline/run.py              # matching pairs + both vanilla runs; writes <results>/studies/A1_baseline/
-python ablations/A1_baseline/export_results.py   # copies the values into ablations/A1_baseline/results/ for committing
+python steps/00_make_config.py --study-seeds 42 43 44              # once: 3 seeds per study setting
+python steps/01_data.py --split both                                # once: dataset audit for both directions
+python ablations/A1_baseline/run.py --split both --seeds 42 43 44  # writes <results>/studies/<split>/A1_baseline/
+python ablations/A1_baseline/export_results.py --split both        # values into ablations/A1_baseline/results/<split>/
 ```
 
 ---
@@ -459,11 +570,11 @@ python ablations/A1_baseline/export_results.py   # copies the values into ablati
 
 ### 10.2 Testing (automated)
 ```bash
-python -m pytest -q          # from the repository root or xoftr/; 21 tests collected: 20 pass, 1 skipped without the XoFTR checkpoint
+python -m pytest -q          # from the repository root or xoftr/; 67 tests (test_pipeline.py, test_studies.py)
 ```
 Tests use small synthetic data and need no dataset, GPU or downloads. They cover: mask decoding and Unknown scoring, homography direction, tiling edges, model forward passes, no thermal leakage when invalid, one-epoch training/resume/evaluation,
-XoFTR fine-tuning ground truth and loop, matching-pair export, the portable audit, step 0, the setup checker, the notebook cells, and all step scripts run in order (including refusing to run out of order, separate train and evaluate stages, skipping finished work, values-only export and the README table update).
-CI (`.github/workflows/tests.yml`) runs the suite on CPU but **has not run on GitHub yet**. No linter or formatter is configured. A real-data integration test is the quick test ([7.1](#71-quick-test-run-this-first)).
+XoFTR fine-tuning ground truth and loop, matching-pair export, the portable audit, step 0, the setup checker, the notebook cells, and all step scripts run in order (including refusing to run out of order, separate train and evaluate stages, skipping finished work, values-only export and the README table update). `test_studies.py` covers the study rules (checkpoint by Active recall, seeds, run names that never change for finished runs), the smoke generators and their exact opacity, the label rules under smoke, the visibility head and gate, focal-Tversky, EMA resume, the heat thermal representation, and the Phase 2 changes (no thermal leak outside the view, the fusion model equal to the RGB model when every gate is closed, the smoke term of the gate, the thermal auxiliary head, labels under RGB/thermal dropout).
+CI (`.github/workflows/tests.yml`) runs the suite on CPU on every push and pull request (passing on GitHub). No linter or formatter is configured. A real-data integration test is the quick test ([7.1](#71-quick-test-run-this-first)).
 
 ### 10.3 Evaluation
 **Protocol.** Train on the training split, select on validation, score once on the held-out burn site, at the original 2688 x 1512 resolution. The ablation uses graminoid-out; the final runs use both official splits.
@@ -498,10 +609,115 @@ The vanilla baseline from [study A1](xoftr/ablations/A1_baseline/README.md). Tra
 
 - **Main finding:** Active-fire recall falls from about 0.75–0.78 on validation to about 0.38–0.40 on the unseen test site, so most Active-fire pixels on the new site are missed. The next studies target this gap.
 - **Thermal with no tricks:** on test, it adds +0.018 Active recall and +0.030 mIoU. On validation it misses fire in far fewer images (7.5% vs 17.9%), though its pixel recall is slightly lower.
-- **XoFTR matching (pretrained):** accepted 51 of 951 pairs, with a median disagreement of 913 px from the dataset's homography. Alignment needs attention before XoFTR is used.
+- **XoFTR matching (pretrained):** accepted 51 of 951 pairs. On those it agrees with the dataset's homography within 1.7 px. The 913 px figure in the export is the median over rejected fits too, so it's misleading.
 - **Full numbers:** [`xoftr/ablations/A1_baseline/results/RESULTS.md`](xoftr/ablations/A1_baseline/results/RESULTS.md) has per-class scores, frame-level detection, training curves, the data split and the exact settings.
 
-### 11.2 Earlier quick test (one-shot pipeline, 1 epoch)
+### 11.2 A1 re-analysis and synthetic-smoke test (no retraining)
+
+From the exported A1 values ([`REANALYSIS.md`](xoftr/ablations/A1_baseline/results/REANALYSIS.md)) and the A1 checkpoints scored with synthetic smoke on the RGB image ([`SMOKE.md`](xoftr/ablations/A1_baseline/results/smoke/SMOKE.md)):
+
+| Finding | Evidence |
+|---|---|
+| Fires are noticed but drawn too small | Test frame recall about 95%, pixel recall about 40% |
+| A recall-oriented alarm threshold is the cheapest gain | Chosen on validation, it raises test pixel recall from about 0.36 to 0.54–0.59 (precision about 0.4) |
+| Validation is noisy | Validation recall varies ±0.012–0.017 between late epochs; gaps under about 0.03 are noise |
+| **Naive fusion is not smoke-robust** | Test Active recall, clean → smoke 0.8: RGB 0.38 → 0.27, **RGB + thermal 0.40 → 0.23**. Frame recall: RGB 0.95 → 0.87, RGB + thermal 0.93 → 0.79 |
+
+Stacking thermal onto RGB doesn't make the model robust to smoke. It has to learn when to trust thermal, which is what A2 tests.
+
+### 11.3 Study A2: smoke-aware fusion
+
+**Pipeline** ([README](xoftr/ablations/A2_smoke_aware_fusion/README.md)): RGB-only CLAHE; pooled XoFTR alignment with a verified fallback to the
+manual homography; training with synthetic smoke (exact opacity maps), low light and random scale; CMX fusion with a per-pixel gate driven by a
+smoke-opacity (visibility) head; an alarm threshold chosen for recall. 15 epochs, seed 42.
+
+**Alignment check (no labels, all 951 frames):**
+
+| Alignment | Frames aligned by XoFTR itself | Fallback to manual | Median disagreement with manual (own frames) |
+|---|---|---|---|
+| XoFTR per frame | 51 (5%) | 0 (thermal off when rejected) | 1.72 px |
+| **XoFTR pooled per frame range (used)** | 147 (15%) | 802 | 1.37 px |
+| XoFTR pooled, RGB-CLAHE before matching | 147 (15%) | 802 | 1.54 px (no gain, so no CLAHE) |
+
+Under test smoke on the RGB image, XoFTR still aligns 43–44 of the 51 frames it aligns when clear (84–86%). On the test set XoFTR's own alignment is used
+on only 15 of 455 frames; the rest use the manual homography. The pipeline is best described as "XoFTR with manual-homography fallback".
+
+**Claim check (validation decides, test is reported):**
+
+| Model | Val clean Active recall | Val smoke 0.8 recall | Val smoke 0.8 precision | Test clean recall | Test clean recall at alarm threshold | Test smoke 0.8 recall | Test thermal missing recall | Smoke-map IoU |
+|---|---|---|---|---|---|---|---|---|
+| RGB reference (CLAHE + smoke training) | **0.732** | **0.623** | 0.566 | 0.336 | 0.521 | **0.266** | 0.336 | — |
+| Proposed: visibility-gated CMX | 0.677 | 0.498 | 0.607 | **0.353** | **0.563** | 0.211 | 0.374 | 0.597 |
+
+The proposed model is **0.125 below** the RGB reference on validation smoke 0.8, so the claim is not met. The gate test (`gate_test.py`) explains why:
+- **The gate ignores the smoke map:** forcing the predicted opacity to 0 or 1 moves the gate by at most 0.004 and changes no metric.
+- **The visibility head is mostly its fixed dark-channel prior** (its learned correction is close to 0).
+- **Thermal alone adds almost nothing through this model:** with RGB replaced by grey, test AP is 0.039 against a chance level of 0.040.
+- **Thermal leaks outside its view:** rectified features flow into the next encoder stage, and outside the thermal view this lowers recall (−0.058 on validation).
+- **The RGB stream co-adapts:** it is less smoke-robust than the reference's.
+
+These findings drive Phase 2 (A4). Details: [`PLAN_V3.md`](xoftr/ablations/A2_smoke_aware_fusion/PLAN_V3.md).
+
+### 11.4 Phase 0: why recall is low
+
+`ablations/phase0_measure.py` re-scores the A2 runs with no training (thresholds and logit adjustment chosen on validation):
+
+| Finding (RGB reference, test) | Number |
+|---|---|
+| Argmax recall vs recall at the validation-chosen alarm threshold | 0.336 → **0.521** (precision 0.73 → 0.45) |
+| Logit adjustment τ = 1.0 (bias toward Active) | recall 0.516, precision 0.41 |
+| Fire is noticed in almost every frame | frame recall 0.998; 85% of fire regions are touched |
+| Where missed Active pixels go | 22% predicted Warm, 40% Background (site and label shift) |
+| One clip dominates the misses | Graminoid-10 holds 36% of test fire pixels at recall 0.12 (0.25 at threshold) |
+| Without Graminoid-10 | recall 0.46 (argmax), 0.67 (threshold) |
+| Test-time downscaling for the higher flight altitude | no reliable gain (0.516–0.536 at threshold) |
+
+So there is no code bug. Low pixel recall comes from the site change (forest → grassland, 30 m → 61 m), from Graminoid's wider hand-drawn
+fire polygons, and from argmax decoding. The cheapest fix is the alarm threshold.
+
+### 11.5 Study A3: recall recipe
+
+Class-weighted cross-entropy plus a focal-Tversky term on Active (α 0.7 for missed fire, β 0.3 for false alarms), scale augmentation 0.4–1.4 for the
+altitude change, and 30 epochs with a weight moving average (EMA 0.999). Same RGB model as the A2 reference.
+
+| Metric | A2 RGB reference | A3 recipe | Change |
+|---|---|---|---|
+| Val clean Active recall (precision) | 0.732 (0.602) | **0.778** (0.560) | +0.046 |
+| Val smoke 0.8 Active recall (precision) | 0.623 (0.566) | **0.663** (0.565) | +0.040 |
+| Test clean recall (precision) | 0.336 (0.729) | **0.401** (0.699) | +0.065 |
+| Test clean recall at alarm threshold (precision) | 0.521 (0.451) | **0.542** (0.467) | +0.021 |
+| Test clean frame recall | 0.998 | 1.000 | |
+| Test mIoU | 0.191 | 0.229 | +0.038 |
+| Test smoke 0.6 / 0.8 recall | 0.328 / 0.266 | 0.366 / 0.282 | +0.038 / +0.016 |
+| Test smoke 0.8 at dusk recall | 0.222 | 0.248 | +0.026 |
+
+Verdict (validation only): **HELPS**, since both validation recalls rose by more than 0.03 with precision above 0.3. It is a single seed, so differences
+below about 0.04 may be noise. Run: `S_graminoid_rgb_xoftr_pooled_b0_color_e30_s42_158f3eee`.
+
+### 11.6 Phase 2: thermal-only check
+
+Before more fusion work: does thermal **alone** carry Active-fire evidence? A thermal-only MiT-B0 was trained for 4 epochs on the aligned thermal, converted
+from the colour palette to one **relative-heat** channel (`palette_to_heat`: blue → red → white mapped to 0.25 → 0.9 → 1.0), with random gain/offset.
+
+| Split | Active AP | Recall at precision ≥ 0.3 | Recall (argmax) | Precision |
+|---|---|---|---|---|
+| Validation | 0.198 | 0.122 | 0.053 | 0.428 |
+| Test | 0.121 | 0.003 | 0.002 | 0.404 |
+
+The stop rule was: stop if validation AP < 0.12 **and** recall at P ≥ 0.3 < 0.15. Validation AP is 0.198, so the result is **continue**. The heat input is far
+better than the colour palette: test AP 0.121 against chance level 0.04, where the palette gave 0.039. But thermal alone almost never makes a confident
+fire call, so it can only help RGB, not replace it.
+
+### 11.7 Next: A4 Phase 2 fusion (implemented, not trained)
+
+From `xoftr/`:
+```bash
+python ablations/A4_phase2_fusion/run.py --quick     # 1 epoch, checks it trains
+python ablations/A4_phase2_fusion/run.py --screen    # 4 epochs: validation recall and the gate's smoke weight per stage
+python ablations/A4_phase2_fusion/run.py             # 30 epochs, compared with the A3 recipe (reused), writes VERDICT.md
+```
+
+### 11.8 Earlier quick test (one-shot pipeline, 1 epoch)
 
 The table below comes from the older one-shot pipeline (`steps/10`–`17`), exported by `steps/18_export_results.py`, which replaces it on each run. **If the Source line names `results_quicktest`, these are 1-epoch quick-test numbers, not meaningful scores.**
 
@@ -598,8 +814,9 @@ Full key reference: [docs/HYPERPARAMETERS.md](docs/HYPERPARAMETERS.md).
 - **Seed:** 42 (`config.json`); each run folder stores its `config.json`. One seed per experiment; GPU kernels and mixed precision are not bit-exact.
 - **Versions:** `timm==1.0.15` pinned; other packages have ranges (`xoftr/requirements.txt`). `bootstrap.py` writes `environment.json`.
 - **Code and data version:** every `progress/*.json` records the short git commit; the audit stores a content hash of every dataset file. Tag a commit (`git tag study-v1`) when you report results.
-- **Hardware:** Colab L4 is the intended target; other GPUs are untested.
-- **Reproducing a result:** run section 7.2 with the same settings and seed. There is no reported headline result yet.
+- **Hardware:** every reported study ran on one laptop RTX 4060 (8 GB), batch 4, `num_workers` 2. Colab L4 also works.
+- **Run names:** a study run is named by a digest of its settings (for example `S_graminoid_rgb_xoftr_pooled_b0_color_e30_s42_158f3eee`), so rerunning a command with unchanged settings reuses finished work, and a changed setting always starts a new run.
+- **Reproducing a result:** run the study command (sections 9.3 and 11) with the same settings and seed; each run folder stores `config.json`, `history.json` and per-condition `metrics.json`. Every number in the report is read from these files through `report/make_figures.py` (→ `report/numbers.json`).
 
 ---
 
@@ -634,21 +851,48 @@ Full key reference: [docs/HYPERPARAMETERS.md](docs/HYPERPARAMETERS.md).
 
 - **Limitations:** HotSight thermal is colourised and non-radiometric (grayscale is not temperature); labels were drawn on RGB; the dataset's homographies are approximate, so XoFTR "disagreement" with them is not ground-truth error and fine-tuning adapts the matcher rather than proving better alignment;
   smoke removes RGB texture where fire is, so matching can fail on the hardest frames (the fallback variants exist for that); one seed per experiment; detection is derived from masks and frame-level F1 is not detection AP; `cmx_gated` is an extension, not a published result; MiT-B0/B2 with a SegFormer decoder is a baseline, not a claimed state of the art;
-  the full study has not been run on a GPU; the HotSight licence was pending.
+  the full one-shot study (steps 10-17) has not been run on a GPU; the HotSight licence was pending.
+- **Results are preliminary:** one seed per run (differences below about 0.04 may be noise); one held-out direction (Graminoid) reported; smoke is synthetic; XoFTR's own alignment is used on only 15 of 455 test frames; test Active recall at argmax is still 0.34-0.40 (0.52-0.56 at the alarm threshold).
+- **Next (Phase 2, then planned):** train A4; then more and better data (Canopy pseudo-labelled HotSight frames, fire copy-paste), component-level recall, and a smoke check on real smoky frames ([RECALL_PLAN.md](xoftr/ablations/RECALL_PLAN.md)).
 - **Not implemented** (planned only in [docs/02_hotsight_pipeline.md](docs/02_hotsight_pipeline.md)): GAN-based pre-processing, HotSight pseudo-label training, Sigma / Mask2Former / DINOv2 variants, real-time or video operation.
-- **Housekeeping:** no `LICENSE` file; no linter or formatter; the CI workflow has not run on GitHub; `docs/01_pipeline_design.md` describes an earlier FLAME-based plan.
+- **Housekeeping:** no `LICENSE` file; no linter or formatter; `docs/01_pipeline_design.md` describes an earlier FLAME-based plan that was not used (only HotSight is used).
 
 ---
 
 ## 17. References
 
-| Type | Reference | Used for | Found in |
-|---|---|---|---|
-| Paper | XoFTR: [arXiv 2404.09692](https://arxiv.org/abs/2404.09692) | RGB-thermal matching | `docs/01_pipeline_design.md` |
-| Paper | CMX: Cross-Modal Fusion for RGB-X Semantic Segmentation with Transformers, [arXiv 2203.04838](https://arxiv.org/abs/2203.04838) | rectification and fusion modules | `docs/01_pipeline_design.md` |
-| Paper | SegFormer, [arXiv 2105.15203](https://arxiv.org/abs/2105.15203) (verified by web search) | MiT encoder, MLP decoder | not in repo |
-| Paper | MAGSAC++, [arXiv 1912.05909](https://arxiv.org/abs/1912.05909) (verified by web search) | homography fit (`cv2.USAC_MAGSAC`) | not in repo |
-| Pretrained | [nvidia/mit-b0](https://huggingface.co/nvidia/mit-b0), [nvidia/mit-b2](https://huggingface.co/nvidia/mit-b2) | encoder initialisation | `xoftr/THIRD_PARTY.md`, `xoftr/wildfire/weights.py` |
-| Dataset | [HotSight](https://huggingface.co/datasets/hotsightdataset/HotSight) | all experiments | `xoftr/THIRD_PARTY.md` |
-| Codebase | [XoFTR](https://github.com/OnderT/XoFTR) (Apache-2.0), [CMX](https://github.com/huaaaliu/RGBX_Semantic_Segmentation) (MIT) | vendored in `xoftr/vendor/` | `xoftr/THIRD_PARTY.md` |
-| Libraries | PyTorch, torchvision, timm, OpenCV, NumPy, Hugging Face Hub, einops, yacs, tqdm, matplotlib, pytest | | `xoftr/requirements.txt` |
+**Dataset (the only one used).**
+- HotSight: paired drone RGB-thermal imagery with pixel-level combustion-state labels. Hugging Face,
+  [hotsightdataset/HotSight](https://huggingface.co/datasets/hotsightdataset/HotSight).
+
+**Methods used in the code.**
+
+| # | Reference | Used for |
+|---|---|---|
+| 1 | Ö. Tuzcuoğlu et al., "XoFTR: Cross-modal feature matching transformer," CVPR Workshops 2024. [arXiv 2404.09692](https://arxiv.org/abs/2404.09692) | RGB-thermal matching and alignment (`wildfire/registration.py`, `vendor/xoftr`) |
+| 2 | J. Sun et al., "LoFTR: Detector-free local feature matching with transformers," CVPR 2021. [arXiv 2104.00680](https://arxiv.org/abs/2104.00680) | the matcher design XoFTR builds on |
+| 3 | D. Barath et al., "MAGSAC++, a fast, reliable and accurate robust estimator," CVPR 2020. [arXiv 1912.05909](https://arxiv.org/abs/1912.05909) | homography fit (`cv2.USAC_MAGSAC`) |
+| 4 | E. Xie et al., "SegFormer: Simple and efficient design for semantic segmentation with transformers," NeurIPS 2021. [arXiv 2105.15203](https://arxiv.org/abs/2105.15203) | MiT encoder and MLP decoder (`wildfire/model.py`) |
+| 5 | J. Zhang et al., "CMX: Cross-modal fusion for RGB-X semantic segmentation with transformers," IEEE T-ITS 24(12), 2023. [arXiv 2203.04838](https://arxiv.org/abs/2203.04838) | rectification (FRM) and fusion (FFM) modules (`vendor/cmx`) |
+| 6 | K. He, J. Sun, X. Tang, "Single image haze removal using dark channel prior," IEEE TPAMI 33(12), 2011 | smoke cue (`haze_map`) and the visibility head's prior |
+| 7 | K. Zuiderveld, "Contrast limited adaptive histogram equalization," Graphics Gems IV, 1994 | RGB CLAHE (`data.rgb_clahe`) |
+| 8 | N. Abraham, N. M. Khan, "A novel focal Tversky loss function with improved attention U-Net for lesion segmentation," IEEE ISBI 2019. [arXiv 1810.07842](https://arxiv.org/abs/1810.07842) | focal-Tversky term on Active (A3, `focal_tversky_loss`) |
+| 9 | A. K. Menon et al., "Long-tail learning via logit adjustment," ICLR 2021. [arXiv 2007.07314](https://arxiv.org/abs/2007.07314) | logit-adjustment decoding (Phase 0) |
+
+**Related work cited in the report (background, not implemented).**
+
+| # | Reference | Why it matters here |
+|---|---|---|
+| 10 | Q. Ha et al., "MFNet: Towards real-time semantic segmentation for autonomous vehicles with multi-spectral scenes," IROS 2017 | early RGB-thermal segmentation |
+| 11 | Y. Huang et al., "Modality competition: What makes joint training of multi-modal network fail in deep learning? (Provably)," ICML 2022 | why fusion can ignore the weaker modality; motivates modality dropout (A4) |
+| 12 | X. Peng et al., "Balanced multimodal learning via on-the-fly gradient modulation," CVPR 2022 | the same problem, another remedy |
+| 13 | J. Tian et al., "Striking the right balance: Recall loss for semantic segmentation," ICRA 2022 | recall-oriented losses |
+| 14 | L. Hoyer, D. Dai, L. Van Gool, "DAFormer: Improving network architectures and training strategies for domain-adaptive semantic segmentation," CVPR 2022 | cross-site segmentation; weight averaging and scale augmentation |
+
+**Code, weights and libraries.**
+
+| Type | Reference | Used for |
+|---|---|---|
+| Code | [XoFTR](https://github.com/OnderT/XoFTR) (Apache-2.0), [CMX](https://github.com/huaaaliu/RGBX_Semantic_Segmentation) (MIT) | vendored unchanged in `xoftr/vendor/` ([THIRD_PARTY.md](xoftr/THIRD_PARTY.md)) |
+| Weights | `weights_xoftr_640.ckpt` from the XoFTR repository; [nvidia/mit-b0](https://huggingface.co/nvidia/mit-b0), [nvidia/mit-b2](https://huggingface.co/nvidia/mit-b2) | matcher; encoder initialisation (ImageNet) |
+| Libraries | PyTorch, torchvision, timm, OpenCV, NumPy, Hugging Face Hub, safetensors, einops, yacs, tqdm, matplotlib, pytest | `xoftr/requirements.txt` |

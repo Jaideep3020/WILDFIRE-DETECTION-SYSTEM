@@ -20,7 +20,18 @@
 | Robustness training | None: no thermal dropout, no RGB corruption |
 | Thermal input | Colour image as supplied |
 | Alignment | The dataset's own homography |
-| Epochs | `studies.epochs` in the settings file (15; 1 with `--quick`). The checkpoint is chosen by validation mIoU. |
+| Epochs | `studies.epochs` in the settings file (15; 1 with `--quick`). |
+
+## How the runs are scored and chosen
+
+These rules apply to every study, not only A1:
+
+| Rule | Setting | Why |
+|---|---|---|
+| **Checkpoint kept by validation Active recall**, as long as Active precision is at least 0.3 | `studies.select_metric` = `active_recall`, `studies.min_active_precision` = 0.3 | Recall is the study's main metric. The precision floor stops a model from winning by painting everything as fire. (Final runs and the older steps 10–17 still keep the best-mIoU checkpoint.) |
+| **Two kinds of recall are reported** | n/a | **Pixel recall** is the share of fire pixels found, which shows how well the fire is outlined. **Frame recall** is the share of images with fire in which the fire was flagged, which shows whether the fire was noticed. |
+| **Several seeds per setting** | `studies.seeds`, or `--seeds 42 43 44` | Tables show the mean ± spread over seeds. A difference counts as real only when it's bigger than the two spreads added together ("Beyond seed spread?"). |
+| **Both directions** | `--split both` | Train on Canopy and test on Graminoid, and the reverse. A result that holds in both directions is solid. Each direction has its own folder and table. |
 
 ## Pipeline flow
 
@@ -38,7 +49,8 @@ Working grid (long side 1344): RGB 1344x756 (area resize), thermal 1344x756 (bil
   │            early fusion   : RGB 3 + thermal 3 + valid mask 1 = 7 channels
   │            normalised with ImageNet mean/std -> MiT-B0 encoder -> SegFormer MLP decoder -> 5 classes
   │            unweighted cross-entropy, AdamW, cosine schedule, mixed precision
-  │            validation on the working grid after every epoch; keep the best-mIoU checkpoint
+  │            validation on the working grid after every epoch; keep the checkpoint with the best
+  │            Active recall (Active precision ≥ 0.3); repeated once per seed
   ▼
 Inference: overlapping 512x512 tiles (stride 384) over the 1344x756 grid, probabilities averaged
   │        -> upsampled (bilinear) to 2688x1512 -> argmax = class per pixel
@@ -84,14 +96,14 @@ The training and validation images come from one site, and the test images from 
 | | Augmentation | Random flips only |
 | | Thermal representation | Colour, as supplied |
 | | Alignment | The dataset's homography (`provided`) |
-| Training | Epochs / early-stopping patience | 15 / 8 (on validation mIoU) |
+| Training | Epochs / early-stopping patience | 15 / 8 (on the selection score: validation Active recall, Active precision ≥ 0.3) |
 | | Batch size | 4 (set with `--batch-size` in step 0) |
 | | Optimiser | AdamW, learning rate 6e-5, weight decay 0.01 |
 | | Schedule | Cosine annealing over the epochs |
 | | Loss | Unweighted cross-entropy (no class weights, no Dice) |
 | | Gradient clip / mixed precision | 1.0 / on |
 | | Thermal dropout / RGB corruption | 0 / 0 |
-| | Seed | 42 |
+| | Seeds | `studies.seeds` (42 by default); recommended `--seeds 42 43 44` |
 | Evaluation | Inference tile / stride | 512 / 384 px |
 | | Frame alarm | Active region ≥ 16 pixels above the alarm threshold: 0.5 on validation; on test, the threshold calibrated on validation (best pixel F1) |
 | XoFTR matching | Input size / RANSAC threshold | 640 px long side / 6 px |
@@ -101,34 +113,53 @@ The training and validation images come from one site, and the test images from 
 
 ## Results
 
-The measured results are in [`results/RESULTS.md`](results/RESULTS.md) and [`results/comparison_table.md`](results/comparison_table.md). To export them again after a run:
+**First run** (one seed, graminoid only, checkpoint kept by validation mIoU): [`results/RESULTS.md`](results/RESULTS.md) and [`results/comparison_table.md`](results/comparison_table.md).
+
+**Re-analysis without retraining:** [`reanalyse.py`](reanalyse.py) applies the scoring rules above to the first run's exported values. It works out:
+- pixel and frame recall
+- which epoch the recall rule would keep
+- how noisy validation is across the last epochs (a stand-in for seed spread)
+- confidence intervals on test, from resampling the test clips
+- how much recall a different alarm threshold would give
+
+It writes `results/REANALYSIS.md` and `results/reanalysis.json`:
 
 ```bash
-python ablations/A1_baseline/export_results.py
+python ablations/A1_baseline/reanalyse.py
+```
+
+Some things need new training runs: the test score of the recall-chosen epoch, real seed spread, and the Canopy-held-out direction. Those runs are optional. They export to `results/<split>/` (one folder per held-out site, one subfolder per seed):
+
+```bash
+python ablations/A1_baseline/export_results.py --split both
 ```
 
 ## How to run
 
 ```bash
-python steps/00_make_config.py                 # once (add --quick for a 1-epoch check first)
-python steps/01_data.py --split graminoid      # once: dataset audit
-python ablations/A1_baseline/run.py
+python steps/00_make_config.py --study-seeds 42 43 44    # once (add --quick for a 1-epoch check first)
+python steps/01_data.py --split both                      # once: dataset audit for both directions
+python ablations/A1_baseline/run.py --split both --seeds 42 43 44
 ```
 
 Options:
 - `--no-matching` skips step 1.
-- `--split canopy` uses the other held-out site. Every study must use the same site.
+- `--split graminoid` or `--split canopy` runs one direction only. Each direction keeps its own record in `<results>/studies/<split>/`.
+- `--seeds` overrides `studies.seeds` from the settings file.
+
+Cost: 2 settings × 2 directions × 3 seeds = 12 training runs, about 32 minutes each at batch size 4 on an RTX 4060 (about 6.5 hours).
 
 Re-running skips whatever is already trained and evaluated, and rewrites the table.
 
 ## What to check afterwards
 
-`<results>/studies/A1_baseline/comparison_table.md` (and `.csv`) has one row per run:
+`<results>/studies/<split>/A1_baseline/comparison_table.md` (and `.csv`) has one row per setting, with values given as the mean ± spread over seeds:
 
-- **Val Active recall:** the main number, the share of Active-fire pixels the model found. A low value means missed fires.
+- **Val Active recall** (pixels): the share of Active-fire pixels found, which shows how well the fire is outlined.
+- **Val Active frame recall:** the share of images with Active fire in which an Active region was raised, which shows whether the fire was noticed.
 - **Val Active precision:** read it alongside recall. If recall rises while precision collapses, the model is flooding the image with false fire.
 - **Val Active F1/Dice, Active IoU, Smoldering recall, mIoU, macro Dice:** the overall picture.
-- **Val missed fire frames:** the share of images containing Active fire where no Active region was raised (frame-level miss rate).
+- **Beyond seed spread?:** "yes" only when the difference from the baseline is larger than both spreads added together.
 - **Test columns:** for information only. Choices are never made on the test set.
 - **matching_summary.json:** frames matched, accepted, fallbacks and median inliers from step 1.
 

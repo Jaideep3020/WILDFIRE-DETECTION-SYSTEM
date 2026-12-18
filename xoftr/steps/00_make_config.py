@@ -34,6 +34,9 @@ def main():
     p.add_argument("--xoftr-epochs", type=int, default=None)
     p.add_argument("--study-epochs", type=int, default=None,
                    help="epochs for each run inside an ablation study (default 15; 1 with --quick)")
+    p.add_argument("--study-seeds", type=int, nargs="+", default=None,
+                   help="seeds for each ablation-study setting, e.g. --study-seeds 42 43 44 (default: 42 only); "
+                        "results are reported as mean ± spread over the seeds")
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument("--device", default=None, help="cuda or cpu (default: cuda if a GPU is available, else cpu)")
     p.add_argument("--out", default="local_config.json")
@@ -62,6 +65,8 @@ def main():
     cfg["training"]["epochs"] = args.epochs if args.epochs else (1 if args.quick else 40)
     cfg["training"]["batch_size"] = args.batch_size
     cfg["studies"]["epochs"] = args.study_epochs if args.study_epochs else (1 if args.quick else 15)
+    if args.study_seeds:
+        cfg["studies"]["seeds"] = args.study_seeds
     cfg["xoftr_finetune"]["epochs"] = args.xoftr_epochs if args.xoftr_epochs else (1 if args.quick else 8)
     out = Path(args.out)
     out.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
@@ -75,6 +80,8 @@ def main():
                                                       if cfg["device"] == "cpu" else ""))
     print(f"  epochs            : segmentation {cfg['training']['epochs']} (final runs), "
           f"{cfg['studies']['epochs']} per ablation-study run, XoFTR fine-tuning {cfg['xoftr_finetune']['epochs']}")
+    print(f"  study seeds       : {', '.join(map(str, cfg['studies']['seeds']))}; study checkpoints kept by "
+          f"validation {cfg['studies']['select_metric']}")
     ok = True
     if not (Path(dataset) / "Data" / "samples.csv").exists():
         print(f"  [!] {dataset}/Data/samples.csv not found - check --dataset-dir")
