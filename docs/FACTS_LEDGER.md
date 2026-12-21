@@ -11,7 +11,7 @@ Step-by-step research pipeline: XoFTR RGB-thermal alignment + CMX-style fusion +
 
 ## 2. Problem, inputs, outputs
 - Problem: pixel segmentation of fire states from paired RGB/thermal drone frames; test whether aligned thermal + fusion helps on an unseen burn site.
-  (docs/02_hotsight_pipeline.md; xoftr/wildfire/study.py module docstring)
+  (docs/archive/02_hotsight_pipeline.md; xoftr/wildfire/study.py module docstring)
 - Input: HotSight `Data/` (RGB PNG, thermal PNG, ASCII masks, homography.json, samples.csv, splits_*.csv) - xoftr/wildfire/dataset.py:51-141
 - Output: per-image 5-class masks (labels.png IDs 1..5), overlays, region JSON, metrics JSON/CSV, tables - xoftr/wildfire/evaluate.py:55-180
 
@@ -36,7 +36,7 @@ Vendored: xoftr/vendor/xoftr (Apache-2.0), xoftr/vendor/cmx (MIT, (c) 2022 Huaya
 ## 5. Datasets
 - HotSight (hotsightdataset/HotSight on Hugging Face). Facts about its content (951 pairs, 2 burns, 496 Canopy / 455 Graminoid, RGB 2688x1512,
   thermal 640x360 upscaled from 160x120, 5 classes, homography per frame range, 87 blended-IR frames recovered, card says licence pending)
-  come from the dataset card text supplied by the user; they are NOT stored in the repo except via docs/02_hotsight_pipeline.md and checks in code.
+  come from the dataset card text supplied by the user; they are NOT stored in the repo except via docs/archive/02_hotsight_pipeline.md and checks in code.
 - Split counts verified in code: graminoid-out 427/69/455, canopy-out 406/49/496 - xoftr/wildfire/dataset.py:144-145.
 - Classes/colours: xoftr/wildfire/__init__.py (CLASSES, COLORS).
 
@@ -66,9 +66,9 @@ Not run: any step on real data/GPU/Drive; bootstrap.py install/download; CI work
 ## 11. References and where found
 | Reference | Link | Found in | Status |
 |---|---|---|---|
-| XoFTR paper | https://arxiv.org/abs/2404.09692 | docs/01_pipeline_design.md:300; user message | confirmed by search results seen earlier in this session |
+| XoFTR paper | https://arxiv.org/abs/2404.09692 | docs/archive/01_pipeline_design.md:300; user message | confirmed by search results seen earlier in this session |
 | XoFTR code | https://github.com/OnderT/XoFTR | xoftr/THIRD_PARTY.md:4 | in repo |
-| CMX paper | https://arxiv.org/abs/2203.04838 | docs/01_pipeline_design.md:313 | confirmed by search results seen earlier in this session |
+| CMX paper | https://arxiv.org/abs/2203.04838 | docs/archive/01_pipeline_design.md:313 | confirmed by search results seen earlier in this session |
 | CMX code | https://github.com/huaaaliu/RGBX_Semantic_Segmentation | xoftr/THIRD_PARTY.md:15 | in repo |
 | SegFormer paper | https://arxiv.org/abs/2105.15203 | not in repo | verified by web search today |
 | MAGSAC++ paper | https://arxiv.org/abs/1912.05909 | not in repo (cv2.USAC_MAGSAC used: xoftr/wildfire/registration.py:95) | verified by web search today |
@@ -78,7 +78,7 @@ Not run: any step on real data/GPU/Drive; bootstrap.py install/download; CI work
 ## 12. Open questions and conflicts
 - No LICENSE file. No CITATION.cff. No author/contact in the repo. -> TODO.
 - xoftr/THIRD_PARTY.md is stale: says MiT-B0 only (B2 also used), says data is "not redistributed in this project ZIP" (no ZIP exists), says weights are bundled in places. Not edited (outside allowed files).
-- docs/01_pipeline_design.md and docs/02_hotsight_pipeline.md describe plans (FLAME 3 / GAN / Sigma / Mask2Former / DINOv2) that are not implemented; docs/README.md flags this.
+- docs/archive/01_pipeline_design.md and docs/archive/02_hotsight_pipeline.md describe plans (FLAME 3 / GAN / Sigma / Mask2Former / DINOv2) that are not implemented; docs/README.md flags this.
 - xoftr/README.md is a pointer only.
 - config.json holds Colab-style absolute defaults (config.json:3-5,72); step 0 overwrites them. steps/00_make_config.py defaults the Colab workspace to the author's Drive folder.
 - xoftr/xoftr_pipeline.ipynb hardcodes the author's Drive workspace in its first cell.

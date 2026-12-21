@@ -17,7 +17,23 @@ pipeline that runs in Google Colab and can be developed on any laptop.
 > | A4 | Phase 2 fusion | Implemented and tested, **not trained yet** |
 >
 > Results: [section 11](#11-results). Method and parameters: [section 8](#8-methodology). Course report (IEEE format, 8 pages):
-> [`report/Final_Report_CSD361.pdf`](report/Final_Report_CSD361.pdf). No `LICENSE` file exists yet.
+> [`deliverables/report/Final_Report_CSD361.pdf`](deliverables/report/Final_Report_CSD361.pdf). No `LICENSE` file exists yet.
+
+## Repository at a glance
+
+| Folder | What is in it | Start with |
+|---|---|---|
+| [`xoftr/`](xoftr/README.md) | **All the code**: pipeline steps, the `wildfire` library, ablation studies, tests, Colab notebook | [`xoftr/README.md`](xoftr/README.md) |
+| [`xoftr/steps/`](xoftr/steps/README.md) | The pipeline, one script per stage (00–18) | [`xoftr/steps/README.md`](xoftr/steps/README.md) |
+| [`xoftr/wildfire/`](xoftr/wildfire/README.md) | The library: data, XoFTR alignment, model, training, evaluation | [`xoftr/wildfire/README.md`](xoftr/wildfire/README.md) |
+| [`xoftr/ablations/`](xoftr/ablations/README.md) | Step-by-step studies A1–A4 with their results | [`xoftr/ablations/README.md`](xoftr/ablations/README.md) |
+| [`docs/`](docs/README.md) | Architecture, usage, every hyperparameter, Windows setup | [`docs/README.md`](docs/README.md) |
+| [`published_results/`](published_results/README.md) | Numbers-only result exports | [`published_results/README.md`](published_results/README.md) |
+| [`deliverables/`](deliverables/README.md) | Final report, slide deck, submission guide | [`deliverables/README.md`](deliverables/README.md) |
+
+**Start here:** to understand the project read sections [1](#1-overview), [8](#8-methodology) and [11](#11-results); to run it, follow [4](#4-setup) and
+[7.1](#71-quick-test-run-this-first); for the hand-in, open [`deliverables/`](deliverables/README.md). Not in git: the HotSight dataset, model weights, full
+results and caches ([section 3](#3-repository-structure-and-git-workflow)).
 
 ## Contents
 
@@ -98,7 +114,9 @@ flowchart LR
 | understand the baseline and how each ablation differs | [9](#9-experiments-the-baseline-and-the-ablation-study) |
 | read how results are validated, tested and evaluated | [10](#10-validation-testing-and-evaluation) |
 | see the results | [11](#11-results) |
-| read the course report (IEEE format) and see which command produced each table | [report/Final_Report_CSD361.pdf](report/Final_Report_CSD361.pdf), [SUBMISSION.md](SUBMISSION.md) |
+| read the course report (IEEE format) and see which command produced each table | [deliverables/report/Final_Report_CSD361.pdf](deliverables/report/Final_Report_CSD361.pdf), [deliverables/SUBMISSION.md](deliverables/SUBMISSION.md) |
+| see the slide deck and presenter notes | [deliverables/presentation/](deliverables/presentation/PRESENTER_GUIDE.md) |
+| find which file does what in the code | [xoftr/README.md](xoftr/README.md), [xoftr/wildfire/README.md](xoftr/wildfire/README.md), [xoftr/steps/README.md](xoftr/steps/README.md) |
 | see the study flow, the parameters of each study and the dataset used | [1](#1-overview), [8.8](#88-study-settings-and-parameters-xoftrablations), [5](#5-data) |
 | understand why recall is low and what is planned | [11.4](#114-phase-0-why-recall-is-low), [RECALL_PLAN.md](xoftr/ablations/RECALL_PLAN.md) |
 | push results to GitHub | [12](#12-publishing-results-to-github) |
@@ -114,25 +132,39 @@ README.md  CONTRIBUTING.md
 requirements.txt  pytest.ini     root shortcuts: `pip install -r requirements.txt` and `python -m pytest` work from here
 .gitignore  .gitattributes       keep data/weights/results out of git; consistent line endings on Windows/macOS/Linux
 .github/                 CI workflow (tests.yml) and pull request template
-docs/                    ARCHITECTURE.md, HYPERPARAMETERS.md, USAGE.md, FACTS_LEDGER.md; 01_/02_ are early design notes (partly outdated)
-published_results/       values-only results exported by step 18 (on `results/...` branches and, once merged, on the code branch)
-report/                  course report: paper.tex (IEEE), Final_Report_CSD361.pdf/.docx, figures/, make_figures.py, numbers.json
-SUBMISSION.md            short guide that maps each table and figure of the report to the command and result file behind it
-xoftr/
-  ablations/             step-by-step studies: A1_baseline/, A2_smoke_aware_fusion/, A3_recall_recipe/, A4_phase2_fusion/,
-                         phase0_measure.py, phase2_thermal_check.py, RECALL_PLAN.md (research plan for recall)
+
+docs/                    how the project works
+  ARCHITECTURE.md        how the code is organised
+  USAGE.md               every script, option and output
+  HYPERPARAMETERS.md     every setting with its source line
+  LOCAL_WINDOWS_SETUP.md laptop setup on Windows
+  FACTS_LEDGER.md        facts the README was written from
+  archive/               early design notes (01_, 02_), partly outdated
+
+xoftr/                   ALL CODE (pipeline, library, studies, tests)
   xoftr_pipeline.ipynb   Colab notebook, one cell per step
   steps/                 00-07 single-purpose steps; 10-17 baseline, ablations, final runs, robustness, report; 18 export
-  check_setup.py         checks Python, packages, GPU, weights, dataset and free disk space, and says how to fix problems
-  status.py  run_all.py  bootstrap.py  run.py (legacy single-run entry point)
-  config.json            defaults; step 0 writes local_config.json
-  requirements.txt  pytest.ini  THIRD_PARTY.md  VERIFICATION.md
   wildfire/              the library: dataset, registration, xoftr_finetune, model, train, inference, evaluate, metrics,
                          study, progress, match_export, preprocess_export, weights, anomaly, common
+  ablations/             step-by-step studies: A1_baseline/, A2_smoke_aware_fusion/, A3_recall_recipe/, A4_phase2_fusion/,
+                         phase0_measure.py, phase2_thermal_check.py, RECALL_PLAN.md (research plan for recall)
   vendor/xoftr  vendor/cmx   third-party model code (Apache-2.0 / MIT)
-  tests/test_pipeline.py automated tests
-  weights/               created at run time; git-ignored
+  tests/                 automated tests
+  config.json            defaults; step 0 writes local_config.json (git-ignored)
+  check_setup.py  status.py  run_all.py  bootstrap.py  run.py (legacy single-run entry point)
+  requirements.txt  pytest.ini  THIRD_PARTY.md  VERIFICATION.md
+  weights/               pretrained weights, downloaded at run time; git-ignored
+
+published_results/       values-only results exported by step 18
+
+deliverables/            what was handed in
+  SUBMISSION.md          maps each table and figure of the report to the command and result file behind it
+  report/                course report: Final_Report_CSD361.pdf/.docx, paper.tex (IEEE), figures/, make_figures.py, numbers.json
+  presentation/          slide deck (.pptx), PRESENTER_GUIDE.md, GAMMA_PASTE.md, images/
 ```
+
+Not in git (kept next to the repository on a local machine): the HotSight dataset, model weights and checkpoints,
+full result folders and caches. On Colab they live on Google Drive; locally their paths are set in `xoftr/local_config.json`.
 
 **What is in git and what is not.** Git holds code and documentation only (a fresh clone is about a megabyte of files). The HotSight dataset, model
 weights and checkpoints, caches, `local_config.json` and the full results folder are **not** in git (`.gitignore`). Results are published as numbers
@@ -231,7 +263,7 @@ are a last resort and make results not comparable with runs that used 512. Keep 
 
 **Dataset:** HotSight, [hotsightdataset/HotSight](https://huggingface.co/datasets/hotsightdataset/HotSight). **It is the only dataset used in this
 project**: every model is trained, validated and tested on HotSight's labelled `Data/` folder. No other wildfire dataset (for example FLAME, which an
-early design note in `docs/01_pipeline_design.md` mentions) is used, and HotSight's 2,214 pseudo-labelled frames are not used yet. The smoke in the
+early design note in `docs/archive/01_pipeline_design.md` mentions) is used, and HotSight's 2,214 pseudo-labelled frames are not used yet. The smoke in the
 robustness tests is **synthetic**, generated in code on the HotSight RGB images (section 8.3), not taken from another dataset. These facts come from the
 dataset card; the split counts are checked in code.
 
@@ -816,7 +848,7 @@ Full key reference: [docs/HYPERPARAMETERS.md](docs/HYPERPARAMETERS.md).
 - **Code and data version:** every `progress/*.json` records the short git commit; the audit stores a content hash of every dataset file. Tag a commit (`git tag study-v1`) when you report results.
 - **Hardware:** every reported study ran on one laptop RTX 4060 (8 GB), batch 4, `num_workers` 2. Colab L4 also works.
 - **Run names:** a study run is named by a digest of its settings (for example `S_graminoid_rgb_xoftr_pooled_b0_color_e30_s42_158f3eee`), so rerunning a command with unchanged settings reuses finished work, and a changed setting always starts a new run.
-- **Reproducing a result:** run the study command (sections 9.3 and 11) with the same settings and seed; each run folder stores `config.json`, `history.json` and per-condition `metrics.json`. Every number in the report is read from these files through `report/make_figures.py` (→ `report/numbers.json`).
+- **Reproducing a result:** run the study command (sections 9.3 and 11) with the same settings and seed; each run folder stores `config.json`, `history.json` and per-condition `metrics.json`. Every number in the report is read from these files through `deliverables/report/make_figures.py` (→ `deliverables/report/numbers.json`).
 
 ---
 
@@ -854,8 +886,8 @@ Full key reference: [docs/HYPERPARAMETERS.md](docs/HYPERPARAMETERS.md).
   the full one-shot study (steps 10-17) has not been run on a GPU; the HotSight licence was pending.
 - **Results are preliminary:** one seed per run (differences below about 0.04 may be noise); one held-out direction (Graminoid) reported; smoke is synthetic; XoFTR's own alignment is used on only 15 of 455 test frames; test Active recall at argmax is still 0.34-0.40 (0.52-0.56 at the alarm threshold).
 - **Next (Phase 2, then planned):** train A4; then more and better data (Canopy pseudo-labelled HotSight frames, fire copy-paste), component-level recall, and a smoke check on real smoky frames ([RECALL_PLAN.md](xoftr/ablations/RECALL_PLAN.md)).
-- **Not implemented** (planned only in [docs/02_hotsight_pipeline.md](docs/02_hotsight_pipeline.md)): GAN-based pre-processing, HotSight pseudo-label training, Sigma / Mask2Former / DINOv2 variants, real-time or video operation.
-- **Housekeeping:** no `LICENSE` file; no linter or formatter; `docs/01_pipeline_design.md` describes an earlier FLAME-based plan that was not used (only HotSight is used).
+- **Not implemented** (planned only in [docs/archive/02_hotsight_pipeline.md](docs/archive/02_hotsight_pipeline.md)): GAN-based pre-processing, HotSight pseudo-label training, Sigma / Mask2Former / DINOv2 variants, real-time or video operation.
+- **Housekeeping:** no `LICENSE` file; no linter or formatter; `docs/archive/01_pipeline_design.md` describes an earlier FLAME-based plan that was not used (only HotSight is used).
 
 ---
 
