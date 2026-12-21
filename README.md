@@ -19,6 +19,22 @@ pipeline that runs in Google Colab and can be developed on any laptop.
 > Results: [section 11](#11-results). Method and parameters: [section 8](#8-methodology). Course report (IEEE format, 8 pages):
 > [`deliverables/report/Final_Report_CSD361.pdf`](deliverables/report/Final_Report_CSD361.pdf). No `LICENSE` file exists yet.
 
+## Repository at a glance
+
+| Folder | What is in it | Start with |
+|---|---|---|
+| [`xoftr/`](xoftr/README.md) | **All the code**: pipeline steps, the `wildfire` library, ablation studies, tests, Colab notebook | [`xoftr/README.md`](xoftr/README.md) |
+| [`xoftr/steps/`](xoftr/steps/README.md) | The pipeline, one script per stage (00–18) | [`xoftr/steps/README.md`](xoftr/steps/README.md) |
+| [`xoftr/wildfire/`](xoftr/wildfire/README.md) | The library: data, XoFTR alignment, model, training, evaluation | [`xoftr/wildfire/README.md`](xoftr/wildfire/README.md) |
+| [`xoftr/ablations/`](xoftr/ablations/README.md) | Step-by-step studies A1–A4 with their results | [`xoftr/ablations/README.md`](xoftr/ablations/README.md) |
+| [`docs/`](docs/README.md) | Architecture, usage, every hyperparameter, Windows setup | [`docs/README.md`](docs/README.md) |
+| [`published_results/`](published_results/README.md) | Numbers-only result exports | [`published_results/README.md`](published_results/README.md) |
+| [`deliverables/`](deliverables/README.md) | Final report, slide deck, submission guide | [`deliverables/README.md`](deliverables/README.md) |
+
+**Start here:** to understand the project read sections [1](#1-overview), [8](#8-methodology) and [11](#11-results); to run it, follow [4](#4-setup) and
+[7.1](#71-quick-test-run-this-first); for the hand-in, open [`deliverables/`](deliverables/README.md). Not in git: the HotSight dataset, model weights, full
+results and caches ([section 3](#3-repository-structure-and-git-workflow)).
+
 ## Contents
 
 1. [Overview](#1-overview)
@@ -99,6 +115,8 @@ flowchart LR
 | read how results are validated, tested and evaluated | [10](#10-validation-testing-and-evaluation) |
 | see the results | [11](#11-results) |
 | read the course report (IEEE format) and see which command produced each table | [deliverables/report/Final_Report_CSD361.pdf](deliverables/report/Final_Report_CSD361.pdf), [deliverables/SUBMISSION.md](deliverables/SUBMISSION.md) |
+| see the slide deck and presenter notes | [deliverables/presentation/](deliverables/presentation/PRESENTER_GUIDE.md) |
+| find which file does what in the code | [xoftr/README.md](xoftr/README.md), [xoftr/wildfire/README.md](xoftr/wildfire/README.md), [xoftr/steps/README.md](xoftr/steps/README.md) |
 | see the study flow, the parameters of each study and the dataset used | [1](#1-overview), [8.8](#88-study-settings-and-parameters-xoftrablations), [5](#5-data) |
 | understand why recall is low and what is planned | [11.4](#114-phase-0-why-recall-is-low), [RECALL_PLAN.md](xoftr/ablations/RECALL_PLAN.md) |
 | push results to GitHub | [12](#12-publishing-results-to-github) |

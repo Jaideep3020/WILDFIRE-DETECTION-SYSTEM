@@ -14,19 +14,16 @@ See [`A1_baseline/README.md`](A1_baseline/README.md#how-the-runs-are-scored-and-
 
 | Study | Folder | Status |
 |---|---|---|
-| A1 | [`A1_baseline/`](A1_baseline/README.md): vanilla RGB-only baseline, vanilla RGB+thermal, XoFTR matching pairs | **done** ([results](A1_baseline/results/RESULTS.md)); re-analysed under the new scoring rules from the same data with `reanalyse.py`, no retraining. Extra seeds and the Canopy direction are optional. |
-| A2 | [`A2_smoke_aware_fusion/`](A2_smoke_aware_fusion/README.md): robust detection under smoke and low visibility. RGB-only CLAHE, XoFTR alignment (pooled, checked at hand-clicked landmarks), smoke/darkness/scale training, and CMX fusion with a smoke-supervised visibility gate (`cmx_vis`). Chosen by validation Active recall under smoke | **written and tested, not run yet**: start with `check_alignment.py` and `check_pipeline.py` |
-| (later) | Training hyperparameters (learning rate, batch size, crop size) | planned |
-| A3 | Loss and class imbalance for recall (class weights, Dice, focal, Tversky, fire-centred crops) | planned |
-| A4 | Pre-processing (thermal representation, working resolution) | planned |
-| A5 | Fusion architecture (early, CMX, gated CMX) | planned |
-| A6 | Alignment (XoFTR variants versus the dataset's homography) | planned |
-| A7 | Robustness training (thermal dropout, RGB corruption; scored under smoke and fog) | planned |
-| A8 | Encoder size (MiT-B0 → MiT-B2) | planned |
-| A9 | Alarm threshold for a recall target (no training) | planned |
-| Final | Best model versus baseline on both sites, full epochs, robustness sweep | planned |
+| A1 | [`A1_baseline/`](A1_baseline/README.md): vanilla RGB-only baseline, vanilla RGB + thermal (stacked), XoFTR matching pairs | **done** ([results](A1_baseline/results/RESULTS.md)); re-analysed with `reanalyse.py`, smoke-tested with `smoke_test.py` |
+| A2 | [`A2_smoke_aware_fusion/`](A2_smoke_aware_fusion/README.md): RGB CLAHE, pooled XoFTR alignment, smoke/darkness/scale training, CMX with a smoke-supervised visibility gate (`cmx_vis`) | **done; claim not met** (gate ignored the smoke map; see [`PLAN_V3.md`](A2_smoke_aware_fusion/PLAN_V3.md)) |
+| Phase 0 | `phase0_measure.py`: decoding rules, test-time scale, per-clip recall, where missed fire goes (no training) | **done**: low recall comes from the site change, label style and argmax decoding |
+| A3 | [`A3_recall_recipe/`](A3_recall_recipe/README.md): class-weighted CE + focal-Tversky on Active, scale 0.4–1.4, 30 epochs, EMA | **done; helps** (validation recall +0.046 clean, +0.040 under smoke) |
+| Thermal check | `phase2_thermal_check.py`: thermal-only model on a relative-heat channel | **done; continue** (validation AP 0.198 against a stop rule of 0.12) |
+| A4 | [`A4_phase2_fusion/`](A4_phase2_fusion/README.md): heat thermal, modality dropout, thermal auxiliary loss, no thermal leak, smoke-aware gate, on the A3 recipe | **implemented and tested, not trained yet** |
 
-The later studies are added one at a time, each in its own commit, once the previous study's results have been checked.
+The plan behind A3 and A4 (causes of low recall, the literature, stop rules) is in [`RECALL_PLAN.md`](RECALL_PLAN.md).
+
+Later studies are added one at a time, each in its own folder and commit, once the previous study's results have been checked.
 
 Outputs go to `<results>/studies/<split>/` (`<split>` is the held-out site: `graminoid` or `canopy`):
 
