@@ -49,6 +49,6 @@ Thumbs.db
 XoFTR-main/
 
 # Duplicate or draft copies of the final report (Final_Report_CSD361.* is kept)
-report/paper.pdf
-report/paper.docx
-report/paper_v2.docx
+deliverables/report/paper.pdf
+deliverables/report/paper.docx
+deliverables/report/paper_v2.docx

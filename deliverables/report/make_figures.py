@@ -1,10 +1,10 @@
 """Build every figure and the numbers file of the IEEE report from the saved result files (no training, no GPU).
 
-  python report/make_figures.py            # from the repository root; writes report/figures/* and report/numbers.json
+  python deliverables/report/make_figures.py   # from the repository root; writes deliverables/report/figures/* and numbers.json
 
 Reads <results> = workspace/results (run folders, evaluation/*/metrics.json, history.json, active_pr.json,
 phase0/<run>/phase0.json) and the HotSight records prepared by xoftr/wildfire/study.py (class counts only).
-Every number printed in the paper comes from report/numbers.json, which this script writes.
+Every number printed in the paper comes from deliverables/report/numbers.json, which this script writes.
 """
 import json
 import os
@@ -18,9 +18,22 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
-RESULTS = ROOT / "workspace" / "results"
-OUT = ROOT / "report" / "figures"
+ROOT = Path(__file__).resolve().parents[2]   # repository root (this file is deliverables/report/make_figures.py)
+REPORT = ROOT / "deliverables" / "report"
+
+
+def _results_root():
+    """Results folder: output_root from xoftr/local_config.json (relative to xoftr/), else <repo>/workspace/results."""
+    local = ROOT / "xoftr" / "local_config.json"
+    if local.exists():
+        output_root = json.loads(local.read_text(encoding="utf-8")).get("output_root")
+        if output_root:
+            return (ROOT / "xoftr" / Path(output_root.replace("\\", "/"))).resolve()
+    return ROOT / "workspace" / "results"
+
+
+RESULTS = _results_root()
+OUT = REPORT / "figures"
 CLASSES = ["Active", "Smoldering", "Warm", "Background", "Unknown"]
 RGB2, PROP = "A2 RGB (CLAHE, smoke aug.)", "A2 Proposed (XoFTR + gated CMX)"
 RUNS = {
@@ -354,7 +367,7 @@ def main():
     copy_images()
     segmentation_examples(numbers)
     class_distribution(numbers)   # last: it changes the working directory
-    (ROOT / "report" / "numbers.json").write_text(json.dumps(numbers, indent=1, default=float), encoding="utf-8")
+    (REPORT / "numbers.json").write_text(json.dumps(numbers, indent=1, default=float), encoding="utf-8")
     print("figures:", sorted(p.name for p in OUT.iterdir()))
 
 

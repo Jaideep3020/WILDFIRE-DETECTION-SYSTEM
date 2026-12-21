@@ -11,10 +11,10 @@ table and figure.
 
 | Path | What it is |
 |---|---|
-| `report/Final_Report_CSD361.pdf` | **The final report** (IEEE conference format, 8 pages) |
-| `report/Final_Report_CSD361.docx` | Editable Word version of the same report |
-| `report/paper.tex`, `report/figures/` | LaTeX source and all figures of the report |
-| `report/make_figures.py` | Builds every figure and `report/numbers.json` from the result files (no training) |
+| `deliverables/report/Final_Report_CSD361.pdf` | **The final report** (IEEE conference format, 8 pages) |
+| `deliverables/report/Final_Report_CSD361.docx` | Editable Word version of the same report |
+| `deliverables/report/paper.tex`, `deliverables/report/figures/` | LaTeX source and all figures of the report |
+| `deliverables/report/make_figures.py` | Builds every figure and `deliverables/report/numbers.json` from the result files (no training) |
 | `xoftr/wildfire/` | The pipeline library (commented): data loading and audit (`dataset.py`, `study.py`), XoFTR registration (`registration.py`, `match_export.py`), models (`model.py`), training (`train.py`), tiled inference (`inference.py`), evaluation and calibration (`evaluate.py`, `metrics.py`), configuration (`common.py`) |
 | `xoftr/ablations/A1_baseline/` | Study A1: vanilla RGB and RGB + thermal early fusion |
 | `xoftr/ablations/A2_smoke_aware_fusion/` | Study A2: alignment check, RGB reference vs. proposed model, visibility-head and gate diagnostics |
@@ -65,12 +65,12 @@ python steps/01_data.py --split graminoid                                # datas
 | Table IV (smoke levels), smoke-map IoU | `python ablations/A2_smoke_aware_fusion/diagnose_visibility.py --run <proposed run folder>` | `runs/<proposed run>/diagnose_visibility/` |
 | Gate-forcing results (Section V-C (5)) | `python ablations/A2_smoke_aware_fusion/gate_test.py --run <proposed run folder> --test` | `runs/<proposed run>/gate_test/` |
 | Fig. 9–10, decoding and scale results (Section V-C) | `python ablations/phase0_measure.py --run <A2 RGB run> --run <proposed run>` | `phase0/<run>/PHASE0.md`, `phase0.json`, `CLIP_MISSES.md` |
-| All figures and `numbers.json` | `python ../report/make_figures.py` | `report/figures/`, `report/numbers.json` |
+| All figures and `numbers.json` | `python ../deliverables/report/make_figures.py` | `deliverables/report/figures/`, `deliverables/report/numbers.json` |
 
 Each run folder in `results/runs/` holds `config.json` (exact settings), `history.json`/`history.csv` (per-epoch
 training log), `train_done.json`, `alarm_thresholds.json` and, per evaluation condition, `evaluation/<condition>/`
 with `metrics.json`, `confusion_matrix.csv`, `active_pr.json` and `per_image.csv`. Every number in the report is read
-from these files (most through `report/numbers.json`). Trained checkpoints (`*.pt`) are not included because of their
+from these files (most through `deliverables/report/numbers.json`). Trained checkpoints (`*.pt`) are not included because of their
 size; rerunning the commands above reproduces them.
 
 ## 5. Notes
