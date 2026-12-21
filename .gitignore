@@ -40,3 +40,15 @@ environment.freeze.txt
 Thumbs.db
 .vscode/
 .idea/
+
+# Local tool settings
+.claude/
+.colabsync/
+
+# Full upstream XoFTR checkout (weights, data); the code used here is vendored in xoftr/vendor/xoftr
+XoFTR-main/
+
+# Duplicate or draft copies of the final report (Final_Report_CSD361.* is kept)
+report/paper.pdf
+report/paper.docx
+report/paper_v2.docx
